@@ -3,7 +3,7 @@
  *
  * The one compact row used wherever players are listed: the revealed
  * candidates, the cut screen, My Team, opposing rosters and the Trade
- * Block. It shows position, name, current overall, potential and seasons
+ * Block. It shows a portrait, position, name, current overall, potential and seasons
  * left, with the two ratings in their tier colors. The full player card
  * is kept for the pack reveal and the player profile.
  *
@@ -24,7 +24,7 @@
   // below have a button beside them, so the columns line up.
   ui.rowHead = function (side) {
     return '<div class="prow-line prow-head' + (side ? " has-side" : "") + '" aria-hidden="true">' +
-      '<div class="prow-cols"><span>Pos</span><span>Player</span><span>OVR</span><span>POT</span><span>YRS</span></div>' +
+      '<div class="prow-cols"><span></span><span>Pos</span><span>Player</span><span>OVR</span><span>POT</span><span>YRS</span></div>' +
       (side ? "<span></span>" : "") + "</div>";
   };
 
@@ -48,6 +48,7 @@
       '<button type="button" class="prow prow-cols' + (opts.cls ? " " + opts.cls : "") + '" data-action="' + (opts.action || "profile") +
       '" data-id="' + (opts.id || "row-" + player.id) + '" data-player="' + player.id + '"' +
       (selects ? ' aria-pressed="' + opts.pressed + '"' : "") + ' aria-label="' + esc(label) + '">' +
+      '<span class="prow-face">' + PB.playerPortrait(player, "head") + "</span>" +
       '<span class="prow-pos">' + esc(player.position) + "</span>" +
       '<span class="prow-name"><b>' + esc(player.name) + "</b>" +
       (opts.note ? '<small' + (opts.noteCls ? ' class="' + opts.noteCls + '"' : "") + ">" + esc(opts.note) + "</small>" : "") + "</span>" +

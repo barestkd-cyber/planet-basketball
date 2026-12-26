@@ -29,6 +29,8 @@ site's data removes it. No save data is part of this repository.
 - `js/` — game data, generators, rules, state and screens (each file starts
   with a comment saying what it covers)
 - `js/name-bank.js` — the player name bank (5,000 first names, 2,000 surnames)
+- `js/faces.js`, `js/portraits.js` — player portraits, drawn by code from each
+  player's permanent id and name; `faces-preview.html` is a standalone gallery
 - `assets/logos/` — division and team logos
 - `tests/` — checks for the generators and rules, run with Node:
 
@@ -38,6 +40,7 @@ site's data removes it. No save data is part of this repository.
       node tests/schedule.test.js
       node tests/trade.test.js
       node tests/team-rating.test.js
+      node tests/faces.test.js
 
 ## Deployment
 

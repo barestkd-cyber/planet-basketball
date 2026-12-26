@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planet Basketball — Portrait Preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;1,800&family=Barlow:wght@400;500;600&display=swap">
+<style>
+  :root {
+    --bg: #05060f; --panel: #0e1226; --panel-2: #141a36; --line: rgba(160, 180, 255, 0.16);
+    --text: #f2f4ff; --muted: #9aa3c7; --orange: #ff7a1a;
+    --display: "Barlow Condensed", "Arial Narrow", Impact, system-ui, sans-serif;
+    --body: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(1200px 700px at 50% -10%, #17204a 0%, var(--bg) 60%) fixed, var(--bg);
+    color: var(--text); font-family: var(--body); line-height: 1.45; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 22px 16px 60px; }
+  h1, h2, h3 { font-family: var(--display); margin: 0; letter-spacing: 0.02em; text-wrap: balance; }
+  h1 { font-size: 34px; font-style: italic; font-weight: 800; text-transform: uppercase; }
+  h2 { font-size: 22px; font-weight: 700; text-transform: uppercase; margin: 34px 0 4px; }
+  .eyebrow { font-family: var(--display); color: var(--orange); font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; font-size: 13px; }
+  p { margin: 6px 0 0; color: var(--muted); max-width: 70ch; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 16px; }
+  button, select, input { font: inherit; color: inherit; }
+  .btn { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 14px; cursor: pointer;
+    font-family: var(--display); font-weight: 600; font-size: 16px; letter-spacing: 0.04em; text-transform: uppercase; }
+  .btn:hover { border-color: rgba(160, 180, 255, 0.45); }
+  .btn.primary { background: var(--orange); border-color: var(--orange); color: #160a00; }
+  .btn[aria-pressed="true"] { background: #2a3566; border-color: #7f93ff; }
+  .field { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+  .field input, .field select { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; color: var(--text); }
+  .field input { width: 110px; font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid #9db0ff; outline-offset: 2px; }
+  .seg { display: inline-flex; gap: 4px; }
+  .stat { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+  /* Portrait grid */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 0; overflow: hidden; cursor: pointer; text-align: left; display: block; }
+  .card:hover { border-color: rgba(160, 180, 255, 0.5); }
+  .card.is-picked { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
+  .card .art { aspect-ratio: 5 / 6; display: block; }
+  .pface { display: block; width: 100%; height: 100%; }
+  .card .meta { padding: 8px 10px 10px; border-top: 1px solid var(--line); }
+  .card b { display: block; font-family: var(--display); font-size: 18px; font-weight: 700; line-height: 1.1; overflow-wrap: break-word; }
+  .card small { display: flex; justify-content: space-between; gap: 6px; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .tag { color: #6ff0df; }
+
+  /* List */
+  .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 6px; }
+  .row { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 5px 10px 5px 5px; cursor: pointer; text-align: left; }
+  .row.is-picked { border-color: var(--orange); }
+  .thumb { width: 40px; height: 40px; border-radius: 8px; overflow: hidden; flex: none; }
+  .row b { font-family: var(--display); font-size: 17px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: break-word; line-height: 1.1; }
+  .row small { color: var(--muted); font-size: 12.5px; }
+
+  /* Detail */
+  .detail { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: grid; gap: 18px; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); margin-top: 10px; }
+  .detail .big { border-radius: 12px; overflow: hidden; aspect-ratio: 5 / 6; }
+  .detail h3 { font-size: 30px; font-weight: 700; line-height: 1.05; }
+  .sizes { display: flex; align-items: flex-end; gap: 16px; margin: 14px 0; flex-wrap: wrap; }
+  .sizes figure { margin: 0; text-align: center; color: var(--muted); font-size: 12px; }
+  .sizes .box { border-radius: 10px; overflow: hidden; margin-bottom: 4px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 12px 0 0; font-size: 14px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; }
+  .teams { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 10px; }
+  .teams figure { margin: 0; font-size: 12px; color: var(--muted); text-align: center; }
+  .teams .box { border-radius: 10px; overflow: hidden; aspect-ratio: 1; margin-bottom: 3px; }
+  @media (max-width: 719px) { .detail { grid-template-columns: 1fr; } .detail .big { max-width: 300px; } .stat { margin-left: 0; width: 100%; } }
+  @media (max-width: 519px) { .grid { grid-template-columns: repeat(2, 1fr); gap: 8px; } h1 { font-size: 27px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="eyebrow">Planet Basketball · Prototype</div>
+  <h1>Procedural player portraits</h1>
+  <p>Thirty players drawn entirely by code from a permanent seed. Nothing here is connected to the game yet.
+    Pick any player to see the three sizes and how the jersey changes with the team while the face stays the same.</p>
+
+  <div class="bar">
+    <button class="btn primary" id="new">New 30 players</button>
+    <label class="field">Batch <input id="batch" inputmode="numeric" aria-label="Batch number"></label>
+    <div class="seg" role="group" aria-label="View">
+      <button class="btn" id="v-grid" aria-pressed="true">Portraits</button>
+      <button class="btn" id="v-list" aria-pressed="false">List rows</button>
+    </div>
+    <span class="stat" id="stat"></span>
+  </div>
+
+  <div id="players"></div>
+
+  <h2>Selected player</h2>
+  <p>The seed is the player's permanent id. Change the team to see a trade.</p>
+  <div id="detail"></div>
+</div>
+
+<script src="js/league-data.js"></script>
+<script src="js/name-bank.js"></script>
+<script src="js/names.js"></script>
+<script src="js/faces.js"></script>
+<script>
+(function () {
+  "use strict";
+  var PB = window.PB;
+  var COUNT = 30;
+  var state = { batch: 0, view: "grid", picked: 0, team: null, players: [] };
+  var ALIEN_NOTE = ["", "Extraterrestrial look", "Extraterrestrial look", "Extraterrestrial look", "Extraterrestrial look"];
+
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+
+  // A small seeded generator for names and teams in this preview only.
+  function rng(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function makeBatch(batch) {
+    var roll = rng(batch * 7919 + 13);
+    var names = PB.createNameRegistry([]);
+    var players = [];
+    for (var i = 0; i < COUNT; i++) {
+      var franchise = PB.FRANCHISES[Math.floor(roll() * PB.FRANCHISES.length)];
+      players.push({
+        id: "preview-" + batch + "-" + (i < 9 ? "0" : "") + (i + 1),     // the permanent seed
+        name: PB.generateName(names, roll).name,
+        franchiseId: franchise.id
+      });
+    }
+    return players;
+  }
+
+  function face(player, crop, franchiseId) {
+    return PB.faceSVG(player.id, { colors: PB.jerseyColors(franchiseId || player.franchiseId), crop: crop, background: true, title: player.name });
+  }
+  function teamName(id) { return PB.getFranchise(id).name; }
+
+  function renderPlayers() {
+    var t0 = performance.now();
+    var html;
+    if (state.view === "grid") {
+      html = '<div class="grid">' + state.players.map(function (p, i) {
+        var alien = PB.faceTraits(p.id).alien;
+        return '<button class="card' + (i === state.picked ? " is-picked" : "") + '" data-i="' + i + '">' +
+          '<span class="art">' + face(p, "full") + "</span>" +
+          '<span class="meta" style="display:block"><b>' + esc(p.name) + "</b><small><span>" + esc(teamName(p.franchiseId)) + "</span>" +
+          (alien ? '<span class="tag">ET</span>' : "") + "</small></span></button>";
+      }).join("") + "</div>";
+    } else {
+      html = '<div class="rows">' + state.players.map(function (p, i) {
+        return '<button class="row' + (i === state.picked ? " is-picked" : "") + '" data-i="' + i + '">' +
+          '<span class="thumb">' + face(p, "head") + "</span><b>" + esc(p.name) + "</b><small>" + esc(teamName(p.franchiseId)) + "</small></button>";
+      }).join("") + "</div>";
+    }
+    var box = document.getElementById("players");
+    box.innerHTML = html;
+    var ms = performance.now() - t0;
+    document.getElementById("stat").textContent = COUNT + " portraits built and placed in " + ms.toFixed(1) + " ms · " +
+      Math.round(html.length / COUNT / 1024 * 10) / 10 + " KB each";
+  }
+
+  function describe(t) {
+    function words(s) { return s.replace(/([A-Z])/g, " $1").toLowerCase(); }
+    return [
+      ["Seed", t.seed],
+      ["Head shape", t.head.shape],
+      ["Skin", t.alien > 1 ? "extraterrestrial tone" : "tone " + (t.tone + 1) + " of 11"],
+      ["Hair", words(t.hair.style) + (t.hair.style === "bald" ? "" : ", " + words(t.hair.colorName)) + (t.hair.headband ? ", headband" : "")],
+      ["Eyes", words(t.eyes.irisName)],
+      ["Facial hair", words(t.facial.style)],
+      ["Markings", words(t.marks)],
+      ["Look", t.alien ? ALIEN_NOTE[t.alien] : "Human"]
+    ];
+  }
+
+  function renderDetail() {
+    var p = state.players[state.picked];
+    var team = state.team || p.franchiseId;
+    var t = PB.faceTraits(p.id);
+    var options = PB.FRANCHISES.map(function (f) {
+      return '<option value="' + f.id + '"' + (f.id === team ? " selected" : "") + ">" + esc(f.name) + "</option>";
+    }).join("");
+    var others = ["suns", "humanoids", "pioneers", "phantoms", "area-51", "fallen"].map(function (id) {
+      return '<figure><div class="box">' + face(p, "bust", id) + "</div>" + esc(teamName(id)) + "</figure>";
+    }).join("");
+    document.getElementById("detail").innerHTML =
+      '<div class="detail"><div><div class="big">' + face(p, "full", team) + "</div></div><div>" +
+      "<h3>" + esc(p.name) + "</h3>" +
+      '<label class="field" style="margin-top:8px">Team <select id="team">' + options + "</select></label>" +
+      '<div class="sizes">' +
+      '<figure><div class="box" style="width:36px;height:36px">' + face(p, "head", team) + "</div>List 36px</figure>" +
+      '<figure><div class="box" style="width:56px;height:56px">' + face(p, "head", team) + "</div>List 56px</figure>" +
+      '<figure><div class="box" style="width:120px;height:120px">' + face(p, "bust", team) + "</div>Profile 120px</figure>" +
+      "</div>" +
+      "<dl>" + describe(t).map(function (r) { return "<dt>" + r[0] + "</dt><dd>" + esc(r[1]) + "</dd>"; }).join("") + "</dl>" +
+      '<div class="eyebrow" style="margin-top:16px">Same player, other teams</div><div class="teams">' + others + "</div>" +
+      "</div></div>";
+  }
+
+  function load(batch) {
+    state.batch = batch;
+    state.players = makeBatch(batch);
+    state.picked = 0;
+    state.team = null;
+    document.getElementById("batch").value = batch;
+    renderPlayers();
+    renderDetail();
+  }
+
+  document.getElementById("new").addEventListener("click", function () { load(Math.floor(Math.random() * 90000) + 1000); });
+  document.getElementById("batch").addEventListener("change", function (e) {
+    var n = parseInt(e.target.value, 10);
+    if (n >= 0) load(n); else e.target.value = state.batch;
+  });
+  ["grid", "list"].forEach(function (view) {
+    document.getElementById("v-" + view).addEventListener("click", function () {
+      state.view = view;
+      document.getElementById("v-grid").setAttribute("aria-pressed", view === "grid");
+      document.getElementById("v-list").setAttribute("aria-pressed", view === "list");
+      renderPlayers();
+    });
+  });
+  document.getElementById("players").addEventListener("click", function (e) {
+    var el = e.target.closest("[data-i]");
+    if (!el) return;
+    state.picked = +el.getAttribute("data-i");
+    state.team = null;
+    renderPlayers();
+    renderDetail();
+  });
+  document.getElementById("detail").addEventListener("change", function (e) {
+    if (e.target.id !== "team") return;
+    state.team = e.target.value;
+    renderDetail();
+    document.getElementById("team").focus();
+  });
+
+  load(2026);
+})();
+</script>
+</body>
+</html>

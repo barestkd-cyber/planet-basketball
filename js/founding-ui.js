@@ -31,23 +31,6 @@
     return '<svg class="star-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.8l2.9 6.6 7.1.7-5.4 4.8 1.6 7-6.2-3.7-6.2 3.7 1.6-7L2 9.1l7.1-.7z" fill="currentColor"/></svg>';
   }
 
-  // Original placeholder silhouette. Three neutral variants so a grid of
-  // cards doesn't look stamped; the variant carries no meaning.
-  function portrait(index) {
-    var v = index % 3;
-    var head = v === 1
-      ? '<ellipse cx="60" cy="35" rx="15" ry="19" fill="currentColor" opacity=".85"/>'
-      : '<circle cx="60" cy="36" r="17" fill="currentColor" opacity=".85"/>';
-    var shoulders = v === 2
-      ? "M14 92 C16 66 38 58 60 58 C82 58 104 66 106 92 Z"
-      : "M22 92 C22 68 40 59 60 59 C80 59 98 68 98 92 Z";
-    return '<svg viewBox="0 0 120 90" aria-hidden="true">' +
-      '<ellipse cx="60" cy="50" rx="56" ry="15" transform="rotate(-14 60 50)" fill="none" stroke="currentColor" stroke-width="1.5" opacity=".35"/>' +
-      '<path d="' + shoulders + '" fill="currentColor" opacity=".5"/>' + head +
-      (v === 2 ? '<path d="M44 30 H76" stroke="#05060f" stroke-width="4" opacity=".45"/>' : "") +
-      "</svg>";
-  }
-
   // The one player card used everywhere: reveal, collection and cuts.
   // Current ability sets the card's look: frame, portrait and the large
   // rating all use the current tier's color. Potential is a separate dashed
@@ -56,14 +39,13 @@
   // The five attributes live in the player profile, not on the thumbnail.
   function playerCard(player) {
     var draw = PB.getDraw(player.drawId);
-    var index = sel.get().foundingPool.indexOf(player);
     var tier = PB.getTier(player.currentTier);
     var potential = PB.getTier(player.potentialTier);
     return '<span class="pcard frame-' + tier.id + (draw.kind === "star" ? " is-star" : "") + '">' +
       '<span class="pcard-top"><span class="pcard-rating">' + player.currentRating + "</span>" +
       '<span class="pcard-now"><span class="tier-label">Current</span>' +
       '<span class="pcard-tier">' + esc(tier.name) + "</span></span></span>" +
-      '<span class="pcard-portrait">' + portrait(index) +
+      '<span class="pcard-portrait">' + PB.playerPortrait(player, "card") +
       '<span class="pcard-pos" title="' + esc(PB.getPosition(player.position).name) + '">' + esc(player.position) + "</span></span>" +
       '<span class="pcard-name">' + esc(player.name) + "</span>" +
       '<span class="tier-row tier-pot tier-' + potential.id + '">' +
@@ -241,7 +223,8 @@
     profile.setAttribute("aria-label", player.name);
     profile.innerHTML =
       '<div class="profile-card">' +
-      '<div class="profile-head"><span class="profile-pos">' + esc(position.id) + "</span>" +
+      '<div class="profile-head"><span class="profile-face">' + PB.playerPortrait(player, "bust") +
+      '<span class="profile-pos">' + esc(position.id) + "</span></span>" +
       '<div class="profile-id"><h2 class="profile-name">' + esc(player.name) + "</h2>" +
       '<p class="profile-sub">' + esc(position.name) + " &middot; " + esc(draw.name) + "</p></div></div>" +
       '<div class="profile-ratings">' +
