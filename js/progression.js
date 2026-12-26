@@ -22,8 +22,12 @@
   var PB = (window.PB = window.PB || {});
 
   PB.XP = {
-    WIN: 100,
-    LOSS: 60,
+    WIN: 250,
+    LOSS: 150,
+    // What a game paid before the awards were raised. A save made then
+    // keeps those earnings; only later games pay the current awards.
+    LEGACY_WIN: 100,
+    LEGACY_LOSS: 60,
     // Price of +1, by the attribute's value before the purchase.
     COSTS: [{ upTo: 69, cost: 60 }, { upTo: 79, cost: 90 }, { upTo: 89, cost: 120 }, { upTo: 98, cost: 180 }],
     // CPU choice of player (provisional): 1 + 0.25 per point of room (to

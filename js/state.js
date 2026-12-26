@@ -157,7 +157,7 @@
   function freshProgression(startRound) {
     var banks = {};
     PB.FRANCHISES.forEach(function (f) { banks[f.id] = { earned: 0, spent: 0 }; });
-    return { startRound: startRound, banks: banks, upgrades: [] };
+    return { startRound: startRound, legacyUntil: 0, banks: banks, upgrades: [] };
   }
 
   // How many points each player has bought, by attribute, according to a
@@ -177,8 +177,11 @@
   function wholeNumber(n) { return typeof n === "number" && Math.floor(n) === n && n >= 0; }
 
   // The XP a franchise earned from one finished game.
-  function xpFor(game, franchiseId) {
-    return (game.home === franchiseId) === (game.homeScore > game.awayScore) ? PB.XP.WIN : PB.XP.LOSS;
+  // Games up to round `legacyUntil` were played before the awards were
+  // raised and keep what they paid then.
+  function xpFor(game, franchiseId, legacyUntil) {
+    var old = game.round <= (legacyUntil || 0);
+    return (game.home === franchiseId) === (game.homeScore > game.awayScore) ? (old ? PB.XP.LEGACY_WIN : PB.XP.WIN) : (old ? PB.XP.LEGACY_LOSS : PB.XP.LOSS);
   }
 
   // A franchise's side of a finished game as { playerId: seconds }, or
@@ -202,6 +205,8 @@
     var last = lastPlayedRound(next.schedule);
     var start = saved.startRound;
     if (!wholeNumber(start) || start < 1 || start > last + 1) return null;
+    var legacy = saved.legacyUntil === undefined ? last : saved.legacyUntil;
+    if (!wholeNumber(legacy) || legacy > last) return null;
     var gameOf = {}, earnedBy = {}, spent = {};
     PB.FRANCHISES.forEach(function (f) { gameOf[f.id] = []; earnedBy[f.id] = [0]; spent[f.id] = 0; });
     next.schedule.games.forEach(function (g) {
@@ -210,7 +215,7 @@
       gameOf[g.away][g.round] = g;
     });
     PB.FRANCHISES.forEach(function (f) {
-      for (var r = 1; r <= last; r++) earnedBy[f.id][r] = earnedBy[f.id][r - 1] + (r >= start ? xpFor(gameOf[f.id][r], f.id) : 0);
+      for (var r = 1; r <= last; r++) earnedBy[f.id][r] = earnedBy[f.id][r - 1] + (r >= start ? xpFor(gameOf[f.id][r], f.id, legacy) : 0);
     });
     var running = {};
     var round = start;
@@ -242,7 +247,7 @@
       banks[f.id] = { earned: bank.earned, spent: bank.spent };
       return true;
     });
-    return banksOk ? { startRound: start, banks: banks, upgrades: upgrades } : null;
+    return banksOk ? { startRound: start, legacyUntil: legacy, banks: banks, upgrades: upgrades } : null;
   }
 
   function newPlaythroughId() {
@@ -270,6 +275,13 @@
     if (key === "rotation" && saved[key] === undefined) return blankRotation();
     if (key === "progression" && saved[key] === undefined) {
       return saved.rosterConfirmed ? freshProgression(lastPlayedRound(saved.schedule) + 1) : null;
+    }
+    if (key === "progression" && saved[key] && saved[key].legacyUntil === undefined) {
+      // Saved before the awards were raised: every game so far is legacy.
+      var withLegacy = {};
+      Object.keys(saved[key]).forEach(function (k) { withLegacy[k] = saved[key][k]; });
+      withLegacy.legacyUntil = lastPlayedRound(saved.schedule);
+      return withLegacy;
     }
     return saved[key];
   }
@@ -1235,8 +1247,8 @@
       // just played for it. The user's bank is left for the user.
       if (round >= state.progression.startRound) {
         games.forEach(function (g) {
-          state.progression.banks[g.home].earned += xpFor(g, g.home);
-          state.progression.banks[g.away].earned += xpFor(g, g.away);
+          state.progression.banks[g.home].earned += xpFor(g, g.home, state.progression.legacyUntil);
+          state.progression.banks[g.away].earned += xpFor(g, g.away, state.progression.legacyUntil);
         });
       }
       PB.FRANCHISES.forEach(function (f) {
@@ -1264,7 +1276,7 @@
     // XP began in this save.
     getGameXp: function (game, franchiseId) {
       if (!game || game.status !== PB.GAME_FINAL || !state.progression || game.round < state.progression.startRound) return 0;
-      return game.home === franchiseId || game.away === franchiseId ? xpFor(game, franchiseId) : 0;
+      return game.home === franchiseId || game.away === franchiseId ? xpFor(game, franchiseId, state.progression && state.progression.legacyUntil) : 0;
     },
 
     // Everything the Development list shows for a franchise:

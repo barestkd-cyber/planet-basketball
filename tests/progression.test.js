@@ -3,12 +3,12 @@
  * Run from the project folder:  node tests/progression.test.js
  *
  * 1. Prices, the potential ceiling and exact overalls (pure rules).
- * 2. XP awards: 100/60, once per fixture, 2,400 a round.
+ * 2. XP awards: 250/150, once per fixture, 6,000 a round.
  * 3. Eligibility: who played, trades, reserves, a newer game.
  * 4. Purchases: one transaction, nothing taken on failure.
  * 5. CPU franchises: same bank, same rules, reproducible.
  * 6. Saves: round trip, old saves, tampering, history untouched.
- * 7. A full season: 82 games, 196,800 XP, final-game spending.
+ * 7. A full season: 82 games, 492,000 XP, final-game spending.
  */
 "use strict";
 global.window = {};
@@ -111,9 +111,9 @@ const firstRatings = sel.getActivePlayers(me()).map((p) => p.attributes.join());
 const played1 = sel.playNextRound();
 let g1 = sel.getGame(played1.gameId);
 const won1 = (g1.home === me()) === (g1.homeScore > g1.awayScore);
-check("first game pays 100 for a win or 60 for a loss", sel.getBank(me()).earned === (won1 ? 100 : 60) && sel.getGameXp(g1, me()) === (won1 ? 100 : 60));
-check("a round pays 2,400 XP across 30 banks", bankTotal("earned") === 2400);
-check("every franchise earned 100 or 60", PB.FRANCHISES.every((f) => [100, 60].indexOf(sel.getBank(f.id).earned) !== -1));
+check("first game pays 250 for a win or 150 for a loss", sel.getBank(me()).earned === (won1 ? 250 : 150) && sel.getGameXp(g1, me()) === (won1 ? 250 : 150));
+check("a round pays 6,000 XP across 30 banks", bankTotal("earned") === 6000);
+check("every franchise earned 250 or 150", PB.FRANCHISES.every((f) => [250, 150].indexOf(sel.getBank(f.id).earned) !== -1));
 check("playing alone changed none of my players", sel.getActivePlayers(me()).map((p) => p.attributes.join()).join("|") === firstRatings.join("|"));
 check("my bank is untouched by the CPU step", sel.getBank(me()).spent === 0);
 {
@@ -231,7 +231,7 @@ check("eligibility uses minutes actually played", dev.eligible.every((e) => e.se
   const snap = copy(sel.get());
   const historyBefore = JSON.stringify(sel.get().schedule.games.filter((g) => g.status === "final"));
   check("a save with XP and upgrades loads exactly", sel.load(copy(snap)) && sel.sameProgressAs(snap));
-  check("loading pays no XP and makes no purchases", bankTotal("earned") === 4800 && sel.get().progression.upgrades.length === snap.progression.upgrades.length);
+  check("loading pays no XP and makes no purchases", bankTotal("earned") === 12000 && sel.get().progression.upgrades.length === snap.progression.upgrades.length);
   check("played games are unchanged by upgrades and reloads", JSON.stringify(sel.get().schedule.games.filter((g) => g.status === "final")) === historyBefore);
   check("old games still replay to the same score", sel.get().schedule.games.filter((g) => g.status === "final").slice(0, 6).every((g) => !!PB.regenerateGameLog(g)));
   function tampered(change) { const t = copy(snap); change(t); return !sel.load(t); }
@@ -252,6 +252,8 @@ check("eligibility uses minutes actually played", dev.eligible.every((e) => e.se
     t.progression.upgrades.push([id, mineId, 0, p.attributes[0], cost(p.attributes[0]), 2]);
     p.attributes[0] += 1; p.currentRating = PB.overallFromAttributes(p.attributes); p.currentTier = PB.tierForOverall(p.currentRating).id;
   }));
+  check("refused: old award rate claimed past the games played", tampered((t) => { t.progression.legacyUntil = 9; }));
+  check("refused: games relabelled as paid at the old rate", tampered((t) => { t.progression.legacyUntil = 2; }));
   check("refused: XP start moved past the games played", tampered((t) => { t.progression.startRound = 9; }));
   check("still on the good save after every refusal", sel.sameProgressAs(snap));
 
@@ -281,8 +283,26 @@ check("eligibility uses minutes actually played", dev.eligible.every((e) => e.se
     dm.eligible.every((e) => sel.getUpgradeOptions(me(), e.player.id).every((o) => o.blocked && o.blocked.code !== "player")) &&
     sel.upgradeAttribute(dm.eligible.find((e) => e.left > 0).player.id, 0).ok === false);
   sel.playNextRound();
-  check("the next game pays XP once; earlier games are never credited", bankTotal("earned") === 2400 && sel.get().progression.startRound === 3);
-  check("that migrated game reloads exactly", (() => { const again = copy(sel.get()); return sel.load(copy(again)) && sel.sameProgressAs(again) && bankTotal("earned") === 2400; })());
+  check("the next game pays XP once; earlier games are never credited", bankTotal("earned") === 6000 && sel.get().progression.startRound === 3);
+  check("that migrated game reloads exactly", (() => { const again = copy(sel.get()); return sel.load(copy(again)) && sel.sameProgressAs(again) && bankTotal("earned") === 6000; })());
+
+  // A save made when a game paid 100/60: two rounds at those awards, no
+  // `legacyUntil` field. It keeps what it earned; later games pay 250/150.
+  newGame();
+  PB.XP.WIN = PB.XP.LEGACY_WIN; PB.XP.LOSS = PB.XP.LEGACY_LOSS;
+  sel.playNextRound(); sel.playNextRound();
+  PB.XP.WIN = saveXp[0]; PB.XP.LOSS = saveXp[1];
+  const v16 = copy(sel.get());
+  delete v16.progression.legacyUntil;
+  const mine16 = (st16) => st16.schedule.games.find((g) => g.round === 1 && (g.home === me() || g.away === me()));
+  check("a save made at 100/60 loads", sel.load(copy(v16)));
+  check("it keeps its banks, ledger and players", bankTotal("earned") === 4800 && JSON.stringify(sel.get().progression.banks) === JSON.stringify(v16.progression.banks) &&
+    JSON.stringify(sel.get().progression.upgrades) === JSON.stringify(v16.progression.upgrades) &&
+    JSON.stringify([sel.get().foundingPool, sel.get().league]) === JSON.stringify([v16.foundingPool, v16.league]));
+  check("its old games still show the old award", [100, 60].indexOf(sel.getGameXp(mine16(sel.get()), me())) !== -1);
+  sel.playNextRound();
+  check("its next round pays the current award", bankTotal("earned") === 4800 + 6000);
+  check("and it reloads exactly", (() => { const again = copy(sel.get()); return sel.load(copy(again)) && sel.sameProgressAs(again) && sel.get().progression.legacyUntil === 2; })());
 }
 
 /* ---------- 7. Trades and a full season ---------- */
@@ -348,9 +368,9 @@ sel.playNextRound();
   const games = sel.get().schedule.games;
   check("the season stops at 82 games each", games.every((g) => g.status === "final") && sel.playNextRound() === null &&
     PB.FRANCHISES.every((f) => { const r = sel.getRecord(f.id); return r.wins + r.losses === 82; }));
-  check("a full season pays 196,800 XP", bankTotal("earned") === 196800);
-  check("each bank holds 100 per win and 60 per loss", PB.FRANCHISES.every((f) => {
-    const r = sel.getRecord(f.id); return sel.getBank(f.id).earned === r.wins * 100 + r.losses * 60;
+  check("a full season pays 492,000 XP", bankTotal("earned") === 492000);
+  check("each bank holds 250 per win and 150 per loss", PB.FRANCHISES.every((f) => {
+    const r = sel.getRecord(f.id); return sel.getBank(f.id).earned === r.wins * 250 + r.losses * 150;
   }));
   const d = sel.getDevelopment(me());
   const target = d.eligible.find((e) => e.left > 0);

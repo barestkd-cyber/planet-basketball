@@ -100,13 +100,13 @@ for (let n = 0; n < SEASONS; n++) {
     const rows = sel.getRotation(f.id);
     let count = 0;
     sel.getActivePlayers(f.id).forEach((p) => { count += bought[p.id] || 0; });
-    teams.push({ wins: on.wins[i], offWins: off.wins[i], earned: bank.earned, spent: bank.spent, balance: bank.balance, upgrades: count,
+    teams.push({ name: f.name || f.id, league: n + 1, wins: on.wins[i], offWins: off.wins[i], earned: bank.earned, spent: bank.spent, balance: bank.balance, upgrades: count,
       startOvr: startTeam[f.id], endOvr: sel.getTeamOverall(f.id) });
     rows.forEach((r) => { positions++; if (r.bench.currentRating > r.starter.currentRating) overtaken++; });
     sel.getFranchiseChart(f.id).forEach((row) => row.slots.forEach((slot, k) => {
       const p = slot.player, was = before[p.id];
       if (!was) return;
-      players.push({ role: k === 0 ? "starter" : k === 1 ? "bench" : "reserve", tier: was.tier, seasons: p.seasonsLeft, gain: p.currentRating - was.ovr,
+      players.push({ name: p.name, pos: p.position, team: f.name || f.id, from: was.ovr, to: p.currentRating, pot: p.potentialRating, role: k === 0 ? "starter" : k === 1 ? "bench" : "reserve", tier: was.tier, seasons: p.seasonsLeft, gain: p.currentRating - was.ovr,
         room: was.left, capped: PB.upgradesLeft(p) === 0, wasCapped: was.left === 0, tierUp: p.currentTier !== was.tier });
     }));
   });
@@ -162,3 +162,30 @@ const rot = players.filter((p) => p.role !== "reserve");
 ["bronze", "silver", "gold", "platinum", "diamond"].forEach((t) => group("Rotation, " + t, rot.filter((p) => p.tier === t)));
 [[1, 2], [3, 5], [6, 9], [10, 99]].forEach(([lo, hi]) => group("Rotation, " + lo + (hi > 20 ? "+" : "-" + hi) + " seasons left", rot.filter((p) => p.seasons >= lo && p.seasons <= hi)));
 console.log("Positions where the bench player ended the season rated above the starter: " + overtaken + " of " + positions + " (" + pct(overtaken / positions) + ")");
+
+console.log("\nTEAM OVR GROWTH IN ONE SEASON");
+const rise = teams.map((t) => t.endOvr - t.startOvr);
+console.log("Average +" + f2(mean(rise)) + "   smallest +" + f2(minOf(rise)) + "   largest +" + f2(maxOf(rise)));
+[[70, 82, "70+ wins"], [55, 69, "55-69 wins"], [36, 54, "36-54 wins"], [0, 35, "35 or fewer"]].forEach(([lo, hi, label]) => {
+  const list = teams.filter((t) => t.wins >= lo && t.wins <= hi);
+  if (list.length) console.log((label + "              ").slice(0, 14) + (list.length + "    ").slice(0, 5) + "earned " + f1(mean(list.map((t) => t.earned))) + "   upgrades " + f1(mean(list.map((t) => t.upgrades))) +
+    "   Team OVR " + f1(mean(list.map((t) => t.startOvr))) + " -> " + f1(mean(list.map((t) => t.endOvr))) + "  (+" + f2(mean(list.map((t) => t.endOvr - t.startOvr))) + ")");
+});
+console.log("\nHIGHEST-RATED TEAMS AT SEASON'S END");
+teams.slice().sort((a, b) => b.endOvr - a.endOvr).slice(0, 10).forEach((t) => {
+  console.log("League " + t.league + "  " + (t.name + "                          ").slice(0, 26) + f1(t.startOvr) + " -> " + f1(t.endOvr) + "   " + t.wins + " wins (" + t.offWins + " without XP)   " + t.upgrades + " upgrades");
+});
+console.log("Best team each league, start -> end: " + Array.from({ length: SEASONS }, (_, n) => {
+  const l = teams.filter((t) => t.league === n + 1);
+  return f1(maxOf(l.map((t) => t.startOvr))) + " -> " + f1(maxOf(l.map((t) => t.endOvr)));
+}).join(", "));
+console.log("\nBIGGEST INDIVIDUAL GAINS");
+players.slice().sort((a, b) => b.gain - a.gain).slice(0, 10).forEach((p) => {
+  console.log((p.name + "                          ").slice(0, 24) + (p.pos + "   ").slice(0, 4) + (p.role + "        ").slice(0, 9) + f1(p.from) + " -> " + f1(p.to) + "  (+" + f1(p.gain) + ")   potential " + p.pot);
+});
+const gains = rot.map((p) => p.gain);
+console.log("Rotation players: gained 5+ OVR " + pct(gains.filter((g) => g >= 5).length / gains.length) + ", 3+ " + pct(gains.filter((g) => g >= 3).length / gains.length) +
+  ", 1+ " + pct(gains.filter((g) => g >= 1).length / gains.length) + ", none " + pct(gains.filter((g) => g === 0).length / gains.length));
+const open = rot.filter((p) => !p.wasCapped);
+console.log("Rotation players with room at the start: " + open.length + ", gain +" + f2(mean(open.map((p) => p.gain))) + ", reached potential " + pct(open.filter((p) => p.capped).length / open.length));
+

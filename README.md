@@ -56,7 +56,8 @@ the earlier report for the starters-only engine.
 ## Team XP and player development
 
 Every franchise has one shared XP bank. A finished game pays the winner
-100 XP and the loser 60. XP buys single attribute points, priced by the
+250 XP and the loser 150 (V0.16.2; games saved at the earlier 100/60
+awards keep what they paid, with no back pay). XP buys single attribute points, priced by the
 attribute's value before the purchase (60, 90, 120 or 180 XP), for players
 who played in the franchise's latest game. A player's overall is the exact
 average of their five attributes and can never pass their potential. CPU
