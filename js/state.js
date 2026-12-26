@@ -1,0 +1,969 @@
+/*
+ * Planet Basketball — playthrough state (Builds 1–8).
+ *
+ * Build 1: mode, division and franchise selection.
+ * Build 2: founding roster — which draws are opened, which players are
+ *          marked to cut, and the retained 15 once confirmed.
+ * Build 3: the founding pool itself — 17 player records, generated once
+ *          per playthrough by tier-generator.js and then never changed.
+ * Build 4: those records now carry a current rating and a potential rating.
+ * Build 5–7: and a position, five attributes and seasons left.
+ * Build 8: the confirmed roster must keep exactly three players at each
+ *          position, and gets a depth chart: who is starter, bench and
+ *          reserve at each position. Swapping roles only reorders ids.
+ *
+ * Build 9: the other 29 franchises' rosters, generated once when the
+ *          user's roster is confirmed, and which one is being viewed.
+ *
+ * V0.9.1: every record carries a generated first name and surname, and
+ *          the full names in use are kept in a registry for the playthrough.
+ *
+ * Session-local: no saves, no backend. Nothing here simulates games,
+ * trades, drafts or seasons.
+ */
+(function () {
+  "use strict";
+  var PB = (window.PB = window.PB || {});
+
+  function blank() {
+    return {
+      // home | divisions | teams | summary | draw | cuts | team | league |
+      // franchise | schedule | trade
+      screen: "home",
+
+      // Build 1
+      modeId: null,         // dynasty | legacy | unlimited
+      seasonLimit: null,    // 5 | 20 | null (no limit)
+      divisionId: null,
+      franchiseId: null,
+      confirmed: false,
+
+      // Build 3 — the 17 generated player records for this playthrough:
+      // [{ id, name, drawId, currentTier, currentRating, potentialRating,
+      // potentialTier }]. null until the player continues
+      // into the founding roster. Opening cards only reads this; nothing
+      // rerolls it.
+      foundingPool: null,
+
+      // Build 2 — tracked independently of each other
+      revealedDrawIds: [],    // draws already opened this playthrough
+      cutPlayerIds: [],       // players currently marked to cut (max 2)
+      rosterConfirmed: false,
+      // The user's 15 active players; filled when the roster is confirmed
+      // and kept in step with the depth chart when a trade is made.
+      retainedPlayerIds: [],
+
+      // Build 8 — roles by position, as player ids in PB.ROLES order:
+      // { PG: [starterId, benchId, reserveId], SG: [...], ... }.
+      // null until the roster is confirmed.
+      depthChart: null,
+
+      // Build 9 — the 29 other franchises, generated once when the roster
+      // is confirmed: { franchiseId: { players: [17 records],
+      // cutPlayerIds: [2], depthChart: { PG: [3 ids], ... } } }.
+      league: null,
+      viewFranchiseId: null,  // the opposing franchise open on the franchise screen
+
+      // V0.9.1 — every full name given to a player in this playthrough.
+      // Only ever added to, so a name is never handed out twice.
+      usedNames: [],
+
+      // Build 10 — the one league-wide schedule for the current season,
+      // generated once when the roster is confirmed:
+      // { season: 1, layout: [6 divisions of 5 franchise ids],
+      //   games: [1,230 x { id, season, round, home, away, status,
+      //   homeScore, awayScore }] }. Every team's schedule is read from it.
+      schedule: null,
+
+      // Build 11 — the Trade Block. A team's roster is the 15 ids in its
+      // depth chart; a trade moves ids between two depth charts. Player
+      // records themselves are never copied, moved or changed.
+      tradeFranchiseId: null,  // the CPU franchise being dealt with
+      tradeGive: [],           // the user's player ids in the offer
+      tradeGet: [],            // that franchise's player ids in the offer
+      // The CPU's answer to every offer submitted, by PB.tradeKey, so the
+      // same unchanged offer is never rolled twice:
+      // { key: { accepted, factor } }.
+      tradeDecisions: {},
+      // The answer to the last offer submitted, for display:
+      // { franchiseId, accepted, give: [ids], get: [ids] }.
+      tradeResult: null,
+
+      // Build 12 — identifies this playthrough, so a save can tell whether
+      // it is being asked to overwrite the same game or a different one.
+      // Set when the founding candidates are generated.
+      playthroughId: null
+    };
+  }
+
+  function newPlaythroughId() {
+    return "pt-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e9).toString(36);
+  }
+
+  // JSON with object keys in a fixed order, for comparing two states.
+  function canonical(value) {
+    return JSON.stringify(value, function (key, v) {
+      if (!v || typeof v !== "object" || Array.isArray(v)) return v;
+      var sorted = {};
+      Object.keys(v).sort().forEach(function (k) { sorted[k] = v[k]; });
+      return sorted;
+    });
+  }
+
+  // The parts of a playthrough that must come back from a save exactly.
+  var SAVED_EXACTLY = ["modeId", "seasonLimit", "divisionId", "franchiseId", "confirmed", "foundingPool",
+    "revealedDrawIds", "cutPlayerIds", "rosterConfirmed", "depthChart", "league", "usedNames", "schedule",
+    "tradeDecisions", "playthroughId"];
+  var silent = false;
+
+  var state = blank();
+  var listeners = [];
+
+  function emit() {
+    if (silent) return;
+    listeners.forEach(function (fn) { fn(state); });
+  }
+
+  // A different mode or franchise is a different playthrough: the founding
+  // roster starts over.
+  function resetFounding() {
+    state.foundingPool = null;
+    state.revealedDrawIds = [];
+    state.cutPlayerIds = [];
+    state.rosterConfirmed = false;
+    state.retainedPlayerIds = [];
+    state.depthChart = null;
+    state.league = null;
+    state.viewFranchiseId = null;
+    state.usedNames = [];
+    state.schedule = null;
+    state.tradeFranchiseId = null;
+    state.tradeGive = [];
+    state.tradeGet = [];
+    state.tradeDecisions = {};
+    state.tradeResult = null;
+    state.playthroughId = null;
+  }
+
+  function clearOffer() {
+    state.tradeGive = [];
+    state.tradeGet = [];
+  }
+
+  // Rosters as saved, for a playthrough whose league is intact: the user's
+  // depth chart and every CPU franchise's, trades included. They are kept
+  // only if together they place every active player in the league exactly
+  // once, each at their own position, three to a position, and no cut
+  // player. Otherwise returns null and each team falls back to the roster
+  // it was founded with. Uses `next` as the playthrough being restored.
+  function restoreRosters(saved, next) {
+    var cut = {};
+    next.cutPlayerIds.forEach(function (id) { cut[id] = true; });
+    PB.FRANCHISES.forEach(function (f) {
+      if (next.league[f.id]) next.league[f.id].cutPlayerIds.forEach(function (id) { cut[id] = true; });
+    });
+    var seen = {};
+    function copyChart(chart) {
+      if (!chart || typeof chart !== "object") return null;
+      var out = {};
+      var ok = PB.POSITIONS.every(function (position) {
+        var ids = chart[position.id];
+        if (!Array.isArray(ids) || ids.length !== PB.PLAYERS_PER_POSITION) return false;
+        out[position.id] = ids.slice();
+        return ids.every(function (id) {
+          var player = PB.getPlayer(id);
+          if (!player || player.position !== position.id || cut[id] || seen[id]) return false;
+          seen[id] = true;
+          return true;
+        });
+      });
+      return ok ? out : null;
+    }
+    var user = copyChart(saved.depthChart);
+    if (!user) return null;
+    var cpu = {};
+    var ok = PB.FRANCHISES.every(function (f) {
+      if (f.id === next.franchiseId) return true;
+      var chart = copyChart(saved.league && saved.league[f.id] && saved.league[f.id].depthChart);
+      if (!chart) return false;
+      // CPU franchises always line up strongest first.
+      PB.POSITIONS.forEach(function (position) {
+        chart[position.id] = chart[position.id].map(PB.getPlayer).sort(PB.compareStrength).map(function (p) { return p.id; });
+      });
+      cpu[f.id] = chart;
+      return true;
+    });
+    return ok ? { user: user, cpu: cpu } : null;
+  }
+
+  // Carries a saved schedule over untouched if it is whole and obeys every
+  // scheduling rule; otherwise returns null. No game has been played in
+  // any build so far, so every restored game is unplayed.
+  function restoreSchedule(saved) {
+    if (!saved || typeof saved !== "object" || saved.season !== 1) return null;
+    var layout = saved.layout;
+    var seen = {};
+    var layoutOk = Array.isArray(layout) && layout.length === PB.DIVISIONS.length && layout.every(function (ids) {
+      return Array.isArray(ids) && ids.length === 5 && ids.every(function (id) {
+        var f = PB.getFranchise(id);
+        if (!f || seen[id] || f.divisionId !== PB.getFranchise(ids[0]).divisionId) return false;
+        seen[id] = true;
+        return true;
+      });
+    });
+    if (!layoutOk || PB.checkSchedule(saved).length) return null;
+    return {
+      season: saved.season,
+      layout: layout.map(function (ids) { return ids.slice(); }),
+      games: saved.games.map(function (g) {
+        return { id: g.id, season: g.season, round: g.round, home: g.home, away: g.away,
+          status: PB.GAME_UNPLAYED, homeScore: null, awayScore: null };
+      })
+    };
+  }
+
+  function allDrawsRevealed() {
+    return PB.FOUNDING_DRAWS.every(function (d) {
+      return state.revealedDrawIds.indexOf(d.id) !== -1;
+    });
+  }
+
+  function revealedPlayerIds() {
+    var ids = [];
+    PB.FOUNDING_DRAWS.forEach(function (d) {
+      if (state.revealedDrawIds.indexOf(d.id) !== -1) ids = ids.concat(d.playerIds);
+    });
+    return ids;
+  }
+
+  // True if `pool` is a complete, well-formed founding pool. `idAt(i)`
+  // (optional) gives the id expected of candidate i; by default the slot's
+  // own id, which is the user's team.
+  function isValidPool(pool, idAt) {
+    var slots = [];
+    PB.FOUNDING_DRAWS.forEach(function (d) { slots = slots.concat(d.slots); });
+    return Array.isArray(pool) && pool.length === slots.length && pool.every(function (p, i) {
+      var current = p && PB.tierForRating(p.currentRating);
+      var potential = p && PB.tierForRating(p.potentialRating);
+      var isStar = PB.getDrawOfPlayer(slots[i].id).kind === "star";
+      // Ordinary players sit at their slot's position; a Star Card's
+      // position was rolled, so any real position is valid.
+      var positionOk = p && (isStar ? !!PB.getPosition(p.position) : p.position === slots[i].position);
+      var starOk = p && (!isStar || p.potentialRating >= PB.STAR_POTENTIAL_MIN);
+      return p && p.id === (idAt ? idAt(i) : slots[i].id) && current && potential && positionOk && starOk &&
+        current.id === p.currentTier && p.potentialRating >= PB.minimumPotential(p.currentRating) &&
+        PB.attributesMatchOverall(p.attributes, p.currentRating) &&
+        typeof p.seasonsLeft === "number" && Math.floor(p.seasonsLeft) === p.seasonsLeft &&
+        p.seasonsLeft >= PB.SEASONS_MIN && p.seasonsLeft <= PB.SEASONS_MAX;
+    });
+  }
+
+  // Looks a player up in the current playthrough's generated pool.
+  PB.getFoundingPlayer = function (id) {
+    return (state.foundingPool || []).find(function (p) { return p.id === id; }) || null;
+  };
+
+  // Looks any player in the league up by id: the user's candidates first,
+  // then every other franchise's. One record per player, never a copy.
+  PB.getPlayer = function (id) {
+    var found = PB.getFoundingPlayer(id);
+    if (found || !state.league) return found;
+    for (var franchiseId in state.league) {
+      var players = state.league[franchiseId].players;
+      for (var i = 0; i < players.length; i++) if (players[i].id === id) return players[i];
+    }
+    return null;
+  };
+
+  // A saved record carried over untouched. Its name is kept as saved; a
+  // missing or placeholder name is dealt with afterwards by nameUnnamed().
+  function copyRecord(was, drawId) {
+    return {
+      id: was.id,
+      firstName: typeof was.firstName === "string" ? was.firstName : null,
+      lastName: typeof was.lastName === "string" ? was.lastName : null,
+      name: typeof was.name === "string" ? was.name : null,
+      drawId: drawId,
+      position: was.position, attributes: was.attributes.slice(),
+      currentTier: was.currentTier, currentRating: was.currentRating,
+      potentialRating: was.potentialRating, potentialTier: PB.tierForRating(was.potentialRating).id,
+      seasonsLeft: was.seasonsLeft
+    };
+  }
+
+  function slotDrawIds() {
+    var ids = [];
+    PB.FOUNDING_DRAWS.forEach(function (d) { d.slots.forEach(function () { ids.push(d.id); }); });
+    return ids;
+  }
+
+  // Carries a saved league over untouched if every franchise in it is
+  // complete and well formed; otherwise returns null. Each franchise's cut
+  // and depth chart are re-derived from its records, since CPU teams have
+  // no manual changes to keep.
+  function restoreLeague(saved, userFranchiseId) {
+    if (!saved || typeof saved !== "object") return null;
+    var league = {};
+    var drawIds = slotDrawIds();
+    var ok = PB.FRANCHISES.every(function (franchise) {
+      if (franchise.id === userFranchiseId) return !saved[franchise.id];
+      var entry = saved[franchise.id];
+      if (!entry || !isValidPool(entry.players, function (i) { return PB.leaguePlayerId(franchise.id, i); })) return false;
+      var players = entry.players.map(function (was, i) { return copyRecord(was, drawIds[i]); });
+      var roster = PB.buildCpuRoster(players);
+      league[franchise.id] = { players: players, cutPlayerIds: roster.cutPlayerIds, depthChart: roster.depthChart };
+      return true;
+    });
+    return ok ? league : null;
+  }
+
+  // Every player record in a playthrough state: the user's candidates,
+  // then each other franchise's.
+  function allRecords(s) {
+    var records = (s.foundingPool || []).slice();
+    if (s.league) {
+      PB.FRANCHISES.forEach(function (franchise) {
+        if (s.league[franchise.id]) records = records.concat(s.league[franchise.id].players);
+      });
+    }
+    return records;
+  }
+
+  // The one-time, non-destructive name migration, run when a playthrough
+  // is restored. Records that already have a proper bank name keep it.
+  // Records with no name, a placeholder name from an earlier build, or a
+  // full name another record already holds, are given a new one. Nothing
+  // but the three name fields is touched. Returns the registry list.
+  function nameUnnamed(s, savedNames) {
+    var registry = PB.createNameRegistry([]);
+    var pending = [];
+    allRecords(s).forEach(function (record) {
+      if (PB.hasBankName(record) && registry.add(record.name)) return;
+      pending.push(record);
+    });
+    // Names this playthrough has used before stay reserved, even if the
+    // player who had one is no longer in the saved data.
+    (Array.isArray(savedNames) ? savedNames : []).forEach(function (name) {
+      if (typeof name === "string" && name) registry.add(name);
+    });
+    pending.forEach(function (record) {
+      var named = PB.generateName(registry);
+      record.firstName = named.firstName;
+      record.lastName = named.lastName;
+      record.name = named.name;
+    });
+    return registry.list;
+  }
+
+  // A stored depth chart as rows for display: one entry per position, each
+  // with its three roles and the player record in that role.
+  function chartRows(depthChart) {
+    return PB.POSITIONS.map(function (position) {
+      return {
+        position: position,
+        slots: depthChart[position.id].map(function (id, i) {
+          return { role: PB.ROLES[i], player: PB.getPlayer(id) };
+        })
+      };
+    });
+  }
+
+  function unique(list) {
+    return list.filter(function (x, i) { return list.indexOf(x) === i; });
+  }
+
+  // How many revealed players would be kept at each position with the
+  // current cut marks: [{ position, kept, needed }], in position order.
+  function positionCounts() {
+    var kept = revealedPlayerIds().filter(function (id) {
+      return state.cutPlayerIds.indexOf(id) === -1;
+    }).map(PB.getFoundingPlayer);
+    return PB.POSITIONS.map(function (position) {
+      return {
+        position: position,
+        kept: kept.filter(function (p) { return p.position === position.id; }).length,
+        needed: PB.PLAYERS_PER_POSITION
+      };
+    });
+  }
+
+  function rosterIsBalanced() {
+    return positionCounts().every(function (c) { return c.kept === c.needed; });
+  }
+
+  // The starting arrangement: at each position, highest current overall is
+  // the starter, then bench, then reserve. Ties go to the lower player id.
+  function defaultDepthChart(playerIds) {
+    var chart = {};
+    PB.POSITIONS.forEach(function (position) {
+      chart[position.id] = playerIds.map(PB.getFoundingPlayer)
+        .filter(function (p) { return p.position === position.id; })
+        .sort(function (a, b) {
+          return b.currentRating - a.currentRating || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+        })
+        .map(function (p) { return p.id; });
+    });
+    return chart;
+  }
+
+  // True if `chart` places exactly the given players, each once, each at
+  // their own position, three per position.
+  function isValidDepthChart(chart, playerIds) {
+    if (!chart || typeof chart !== "object") return false;
+    var seen = [];
+    var ok = PB.POSITIONS.every(function (position) {
+      var ids = chart[position.id];
+      return Array.isArray(ids) && ids.length === PB.PLAYERS_PER_POSITION && ids.every(function (id) {
+        var player = PB.getFoundingPlayer(id);
+        if (!player || player.position !== position.id) return false;
+        if (playerIds.indexOf(id) === -1 || seen.indexOf(id) !== -1) return false;
+        seen.push(id);
+        return true;
+      });
+    });
+    return ok && seen.length === playerIds.length;
+  }
+
+  PB.selection = {
+    get: function () { return state; },
+
+    subscribe: function (fn) { listeners.push(fn); },
+
+    // Restore a previously snapshotted state, dropping anything invalid.
+    restore: function (saved) {
+      var next = blank();
+      if (saved && typeof saved === "object") {
+        var mode = PB.getMode(saved.modeId);
+        if (mode) {
+          next.modeId = mode.id;
+          next.seasonLimit = mode.seasonLimit;
+        }
+        var division = PB.getDivision(saved.divisionId);
+        if (division) next.divisionId = division.id;
+        var franchise = PB.getFranchise(saved.franchiseId);
+        if (franchise && franchise.divisionId === next.divisionId) {
+          next.franchiseId = franchise.id;
+        }
+        next.confirmed = !!(saved.confirmed && next.modeId && next.franchiseId);
+        if (typeof saved.playthroughId === "string" && saved.playthroughId) next.playthroughId = saved.playthroughId;
+
+        if (next.modeId && next.franchiseId && isValidPool(saved.foundingPool)) {
+          // Carry the generated records over untouched: restoring never rerolls.
+          var drawIds = slotDrawIds();
+          next.foundingPool = saved.foundingPool.map(function (was, i) { return copyRecord(was, drawIds[i]); });
+          next.revealedDrawIds = unique(Array.isArray(saved.revealedDrawIds) ? saved.revealedDrawIds : [])
+            .filter(function (id) { return !!PB.getDraw(id); });
+        }
+        state = next;
+        if (allDrawsRevealed()) {
+          next.cutPlayerIds = unique(Array.isArray(saved.cutPlayerIds) ? saved.cutPlayerIds : [])
+            .filter(function (id) { return !!PB.getFoundingPlayer(id); })
+            .slice(0, PB.FOUNDING_CUTS);
+        }
+        if (saved.rosterConfirmed && next.confirmed && next.cutPlayerIds.length === PB.FOUNDING_CUTS && rosterIsBalanced()) {
+          next.rosterConfirmed = true;
+          next.retainedPlayerIds = revealedPlayerIds().filter(function (id) {
+            return next.cutPlayerIds.indexOf(id) === -1;
+          });
+          // The league is restored as it was. Only a missing or damaged
+          // one is generated again.
+          next.league = restoreLeague(saved.league, next.franchiseId);
+          var leagueWasLost = !next.league;
+          // Build 11: rosters are restored as saved, trades and all, when
+          // they still add up across the whole league.
+          var rosters = leagueWasLost ? null : restoreRosters(saved, next);
+          if (rosters) {
+            next.depthChart = rosters.user;
+            next.retainedPlayerIds = PB.chartIds(rosters.user);
+            for (var cpuId in rosters.cpu) next.league[cpuId].depthChart = rosters.cpu[cpuId];
+            if (saved.tradeDecisions && typeof saved.tradeDecisions === "object") {
+              Object.keys(saved.tradeDecisions).forEach(function (key) {
+                var d = saved.tradeDecisions[key];
+                if (d && typeof d.accepted === "boolean" && typeof d.factor === "number") {
+                  next.tradeDecisions[key] = { accepted: d.accepted, factor: d.factor };
+                }
+              });
+            }
+            if (next.league[saved.tradeFranchiseId]) {
+              next.tradeFranchiseId = saved.tradeFranchiseId;
+              var theirs = PB.chartIds(next.league[saved.tradeFranchiseId].depthChart);
+              next.tradeGive = unique(Array.isArray(saved.tradeGive) ? saved.tradeGive : [])
+                .filter(function (id) { return next.retainedPlayerIds.indexOf(id) !== -1; });
+              next.tradeGet = unique(Array.isArray(saved.tradeGet) ? saved.tradeGet : [])
+                .filter(function (id) { return theirs.indexOf(id) !== -1; });
+            }
+          } else if (isValidDepthChart(saved.depthChart, next.retainedPlayerIds)) {
+            // Keep the saved roles if they are still a legal arrangement.
+            next.depthChart = {};
+            PB.POSITIONS.forEach(function (position) {
+              next.depthChart[position.id] = saved.depthChart[position.id].slice();
+            });
+          } else {
+            next.depthChart = defaultDepthChart(next.retainedPlayerIds);
+          }
+          // Build 10: the schedule is restored as it was. A playthrough
+          // saved before schedules existed, or with a damaged one, gets
+          // its schedule made once here.
+          next.schedule = restoreSchedule(saved.schedule) || PB.generateSchedule(1);
+          var viewing = saved.viewFranchiseId !== next.franchiseId && PB.getFranchise(saved.viewFranchiseId);
+          if ((saved.screen === "franchise" || saved.screen === "schedule") && viewing) {
+            next.viewFranchiseId = saved.viewFranchiseId;
+            next.screen = saved.screen;
+          } else {
+            next.screen = ["league", "schedule", "trade"].indexOf(saved.screen) !== -1 ? saved.screen : "team";
+          }
+        }
+
+        // V0.9.1: give a name to any restored player that lacks a proper
+        // one. Their ratings, positions and roles are left exactly as saved.
+        next.usedNames = nameUnnamed(next, saved.usedNames);
+        if (leagueWasLost) {
+          next.league = PB.generateLeague(next.franchiseId, undefined, PB.createNameRegistry(next.usedNames));
+        }
+        if (next.rosterConfirmed) { /* screen already chosen above */ }
+        else if (next.confirmed && next.foundingPool && saved.screen === "cuts" && allDrawsRevealed()) next.screen = "cuts";
+        else if (next.confirmed && next.foundingPool && (saved.screen === "draw" || saved.screen === "cuts")) next.screen = "draw";
+        else if (next.confirmed) next.screen = "summary";
+        else if (next.modeId && next.divisionId && saved.screen === "teams") next.screen = "teams";
+        else if (next.modeId && saved.screen !== "home") next.screen = "divisions";
+      }
+      if (next.foundingPool && !next.playthroughId) next.playthroughId = newPlaythroughId();
+      if (!next.foundingPool) next.playthroughId = null;
+      state = next;
+      emit();
+    },
+
+    // Build 12: loads a saved game. Unlike restore(), which repairs what
+    // it can, this accepts the save only if every player, roster, trade
+    // record and scheduled game comes back exactly as saved. Nothing is
+    // generated to fill a gap. On any difference the game in progress is
+    // left as it was and false is returned.
+    load: function (saved) {
+      var before = state;
+      var ok = false;
+      silent = true;
+      try {
+        PB.selection.restore(saved);
+        ok = !!state.foundingPool && SAVED_EXACTLY.every(function (key) {
+          return canonical(state[key]) === canonical(saved[key]);
+        });
+      } catch (e) {
+        ok = false;
+      }
+      silent = false;
+      if (!ok) {
+        state = before;
+        return false;
+      }
+      emit();
+      return true;
+    },
+
+    // True if `other` (a saved state) holds the same progress as the game
+    // in play. Which screen is open, and a trade offer not yet submitted,
+    // do not count as progress.
+    sameProgressAs: function (other) {
+      return !!other && SAVED_EXACTLY.every(function (key) {
+        return canonical(state[key]) === canonical(other[key]);
+      });
+    },
+
+    // A franchise's Team OVR from its current depth chart, the user's
+    // included; null until that franchise has a confirmed roster.
+    getTeamOverall: function (franchiseId) {
+      var chart = franchiseId === state.franchiseId ? state.depthChart
+        : state.league && state.league[franchiseId] && state.league[franchiseId].depthChart;
+      return PB.teamOverall(chart, PB.getPlayer);
+    },
+
+    /* ----- Build 1: selection ----- */
+
+    selectMode: function (modeId) {
+      var mode = PB.getMode(modeId);
+      if (!mode || state.rosterConfirmed) return;
+      if (state.modeId !== mode.id) resetFounding();
+      state.modeId = mode.id;
+      state.seasonLimit = mode.seasonLimit;
+      state.confirmed = false;
+      state.screen = "divisions";
+      emit();
+    },
+
+    // Opening a division clears a franchise that doesn't belong to it.
+    selectDivision: function (divisionId) {
+      var division = PB.getDivision(divisionId);
+      if (!division || !state.modeId || state.rosterConfirmed) return;
+      if (state.divisionId !== division.id) {
+        state.franchiseId = null;
+        resetFounding();
+      }
+      state.divisionId = division.id;
+      state.confirmed = false;
+      state.screen = "teams";
+      emit();
+    },
+
+    selectFranchise: function (franchiseId) {
+      var franchise = PB.getFranchise(franchiseId);
+      if (!franchise || franchise.divisionId !== state.divisionId || state.rosterConfirmed) return;
+      if (state.franchiseId !== franchise.id) resetFounding();
+      state.franchiseId = franchise.id;
+      state.confirmed = false;
+      emit();
+    },
+
+    canConfirm: function () {
+      var franchise = PB.getFranchise(state.franchiseId);
+      return !!(state.modeId && franchise && franchise.divisionId === state.divisionId);
+    },
+
+    confirm: function () {
+      if (!PB.selection.canConfirm()) return;
+      state.confirmed = true;
+      state.screen = "summary";
+      emit();
+    },
+
+    /* ----- Build 2: founding roster ----- */
+
+    // Continue from the confirmed franchise into the card draw. The first
+    // time in a playthrough this allocates the founding pool, before any
+    // card is opened. Coming back later reuses the same pool.
+    startFounding: function () {
+      if (!state.confirmed) return;
+      if (!state.foundingPool) {
+        state.usedNames = [];
+        state.playthroughId = newPlaythroughId();
+        state.foundingPool = PB.generateFoundingPool(undefined, undefined, PB.createNameRegistry(state.usedNames));
+      }
+      state.screen = "draw";
+      emit();
+    },
+
+    isRevealed: function (drawId) {
+      return state.revealedDrawIds.indexOf(drawId) !== -1;
+    },
+
+    // Opens a draw once. Returns true only the first time; opening it again
+    // changes nothing and can never add cards.
+    revealDraw: function (drawId) {
+      if (state.screen !== "draw" || !state.confirmed || !state.foundingPool || state.rosterConfirmed) return false;
+      if (!PB.getDraw(drawId) || PB.selection.isRevealed(drawId)) return false;
+      state.revealedDrawIds.push(drawId);
+      emit();
+      return true;
+    },
+
+    allDrawsRevealed: allDrawsRevealed,
+
+    // Players from opened draws, in draw order. No duplicates by construction.
+    getRevealedPlayers: function () {
+      return revealedPlayerIds().map(PB.getFoundingPlayer);
+    },
+
+    goToCuts: function () {
+      if (!state.confirmed || !allDrawsRevealed() || state.rosterConfirmed) return;
+      state.screen = "cuts";
+      emit();
+    },
+
+    isCut: function (playerId) {
+      return state.cutPlayerIds.indexOf(playerId) !== -1;
+    },
+
+    // Mark or unmark a player to cut. Returns false if a third cut was
+    // attempted (the player must undo one first).
+    toggleCut: function (playerId) {
+      if (state.screen !== "cuts" || state.rosterConfirmed) return false;
+      if (revealedPlayerIds().indexOf(playerId) === -1) return false;
+      var at = state.cutPlayerIds.indexOf(playerId);
+      if (at !== -1) {
+        state.cutPlayerIds.splice(at, 1);
+      } else {
+        if (state.cutPlayerIds.length >= PB.FOUNDING_CUTS) return false;
+        state.cutPlayerIds.push(playerId);
+      }
+      emit();
+      return true;
+    },
+
+    // Players kept at each position with the current cut marks.
+    getPositionCounts: positionCounts,
+
+    // Exactly two cuts, leaving exactly three players at every position.
+    canConfirmRoster: function () {
+      return state.confirmed && allDrawsRevealed() &&
+        unique(state.cutPlayerIds).length === PB.FOUNDING_CUTS && rosterIsBalanced();
+    },
+
+    confirmRoster: function () {
+      if (!PB.selection.canConfirmRoster()) return;
+      state.retainedPlayerIds = revealedPlayerIds().filter(function (id) {
+        return state.cutPlayerIds.indexOf(id) === -1;
+      });
+      state.depthChart = defaultDepthChart(state.retainedPlayerIds);
+      // Build 9: the rest of the league is generated here, once. It never
+      // reads or changes the user's players.
+      state.league = PB.generateLeague(state.franchiseId, undefined, PB.createNameRegistry(state.usedNames));
+      // Build 10: with all 30 rosters in place, the season's schedule is
+      // made here, once. It is never remade by navigation or rendering.
+      state.schedule = PB.generateSchedule(1);
+      state.rosterConfirmed = true;
+      state.screen = "team";
+      emit();
+    },
+
+    /* ----- Build 8: depth chart ----- */
+
+    // The depth chart for display: one entry per position, in order, each
+    // with its three roles and the player record in that role.
+    getDepthChart: function () {
+      return state.depthChart ? chartRows(state.depthChart) : [];
+    },
+
+    // The role a player currently holds, or null.
+    getRole: function (playerId) {
+      var player = PB.getPlayer(playerId);
+      if (!state.depthChart || !player) return null;
+      var at = state.depthChart[player.position].indexOf(playerId);
+      return at === -1 ? null : PB.ROLES[at];
+    },
+
+    // Two players at the same position exchange roles. Nothing else moves
+    // and no player record is touched. Returns false, changing nothing, if
+    // the players are the same, are not both on the roster, or play
+    // different positions.
+    swapRoles: function (playerIdA, playerIdB) {
+      if (!state.rosterConfirmed || !state.depthChart || playerIdA === playerIdB) return false;
+      var a = PB.getPlayer(playerIdA);
+      var b = PB.getPlayer(playerIdB);
+      if (!a || !b || a.position !== b.position) return false;
+      var ids = state.depthChart[a.position];
+      var ia = ids.indexOf(playerIdA);
+      var ib = ids.indexOf(playerIdB);
+      if (ia === -1 || ib === -1) return false;
+      ids[ia] = playerIdB;
+      ids[ib] = playerIdA;
+      emit();
+      return true;
+    },
+
+    // The user's 15 active players, with their ratings, for later builds.
+    getRetainedPlayers: function () {
+      return state.retainedPlayerIds.map(PB.getPlayer);
+    },
+
+    /* ----- Build 9: league ----- */
+
+    openLeague: function () {
+      if (!state.rosterConfirmed || !state.league) return;
+      state.tradeResult = null;
+      state.viewFranchiseId = null;
+      state.screen = "league";
+      emit();
+    },
+
+    // Opens a franchise's roster. The user's own franchise opens My Team,
+    // the one place their roster is shown and edited.
+    viewFranchise: function (franchiseId) {
+      if (!state.rosterConfirmed || !state.league) return;
+      if (franchiseId === state.franchiseId) {
+        state.viewFranchiseId = null;
+        state.screen = "team";
+      } else if (state.league[franchiseId]) {
+        state.viewFranchiseId = franchiseId;
+        state.screen = "franchise";
+      } else {
+        return;
+      }
+      emit();
+    },
+
+    openTeam: function () {
+      if (!state.rosterConfirmed) return;
+      state.tradeResult = null;
+      state.viewFranchiseId = null;
+      state.screen = "team";
+      emit();
+    },
+
+    // Any franchise's depth chart as rows for display, the user's included.
+    getFranchiseChart: function (franchiseId) {
+      if (franchiseId === state.franchiseId) return PB.selection.getDepthChart();
+      var entry = state.league && state.league[franchiseId];
+      return entry ? chartRows(entry.depthChart) : [];
+    },
+
+    // The 15 active players of any franchise, in depth-chart order.
+    getActivePlayers: function (franchiseId) {
+      var players = [];
+      PB.selection.getFranchiseChart(franchiseId).forEach(function (row) {
+        row.slots.forEach(function (entry) { players.push(entry.player); });
+      });
+      return players;
+    },
+
+    /* ----- Build 10: schedule ----- */
+
+    // Opens the schedule of the franchise being looked at: the user's own
+    // from My Team, an opposing one from its roster screen.
+    openSchedule: function () {
+      if (!state.rosterConfirmed || !state.schedule) return;
+      state.tradeResult = null;
+      if (state.screen !== "franchise") state.viewFranchiseId = null;
+      state.screen = "schedule";
+      emit();
+    },
+
+    // The franchise whose schedule or roster is on screen.
+    getViewedFranchiseId: function () {
+      return state.viewFranchiseId || state.franchiseId;
+    },
+
+    getSeason: function () {
+      return state.schedule ? state.schedule.season : null;
+    },
+
+    // A franchise's 82 games, in order, read from the shared schedule.
+    getGames: function (franchiseId) {
+      return state.schedule ? PB.gamesFor(state.schedule, franchiseId) : [];
+    },
+
+    /* ----- Build 11: Trade Block ----- */
+
+    // Opens the Trade Block: on the list of franchises, or straight onto
+    // one franchise if given.
+    openTrade: function (franchiseId) {
+      if (!state.rosterConfirmed || !state.league) return;
+      var partner = state.league[franchiseId] ? franchiseId : null;
+      if (partner !== state.tradeFranchiseId) clearOffer();
+      state.tradeFranchiseId = partner;
+      state.tradeResult = null;
+      state.viewFranchiseId = null;
+      state.screen = "trade";
+      emit();
+    },
+
+    // Adds a player to the offer or takes them out. Which side they go on
+    // follows from whose roster they are on.
+    toggleTradePlayer: function (playerId) {
+      var partner = state.league && state.league[state.tradeFranchiseId];
+      if (state.screen !== "trade" || !partner) return false;
+      var side = state.retainedPlayerIds.indexOf(playerId) !== -1 ? state.tradeGive
+        : PB.chartIds(partner.depthChart).indexOf(playerId) !== -1 ? state.tradeGet : null;
+      if (!side) return false;
+      var at = side.indexOf(playerId);
+      if (at === -1) side.push(playerId); else side.splice(at, 1);
+      state.tradeResult = null;
+      emit();
+      return true;
+    },
+
+    clearTradeOffer: function () {
+      clearOffer();
+      state.tradeResult = null;
+      emit();
+    },
+
+    dismissTradeResult: function () {
+      state.tradeResult = null;
+      emit();
+    },
+
+    // The current offer as the user should see it, without rolling anything:
+    //   { check, outlook, previous }
+    // check: PB.checkTrade's verdict. outlook: the CPU's likely answer, for
+    // a legal offer. previous: its recorded answer if this exact offer has
+    // been submitted before. Returns null with no franchise chosen.
+    getTradePreview: function () {
+      var partner = state.league && state.league[state.tradeFranchiseId];
+      if (!partner || !state.depthChart) return null;
+      var check = PB.checkTrade(state.depthChart, partner.depthChart, state.tradeGive, state.tradeGet, PB.getPlayer);
+      if (!check.valid) return { check: check, outlook: null, previous: null };
+      var key = PB.tradeKey(state.franchiseId, state.tradeFranchiseId, partner.depthChart, state.tradeGive, state.tradeGet);
+      return {
+        check: check,
+        outlook: PB.evaluateTrade(partner.depthChart, state.tradeGive, state.tradeGet, PB.getPlayer).outlook,
+        previous: state.tradeDecisions[key] || null
+      };
+    },
+
+    // Submits the current offer. The CPU's answer is rolled once, here, and
+    // recorded before anything else happens; the same unchanged offer gets
+    // the same answer again. A rejected offer changes nothing. An accepted
+    // one swaps the players between the two depth charts in one step and
+    // returns to My Team. Returns true, false, or null if the offer is not
+    // legal against the rosters as they stand now.
+    submitTrade: function (rng) {
+      var partnerId = state.tradeFranchiseId;
+      var partner = state.league && state.league[partnerId];
+      if (state.screen !== "trade" || !partner) return null;
+      var give = state.tradeGive.slice();
+      var get = state.tradeGet.slice();
+      if (!PB.checkTrade(state.depthChart, partner.depthChart, give, get, PB.getPlayer).valid) return null;
+
+      var key = PB.tradeKey(state.franchiseId, partnerId, partner.depthChart, give, get);
+      var decision = state.tradeDecisions[key];
+      if (!decision) {
+        var value = PB.evaluateTrade(partner.depthChart, give, get, PB.getPlayer);
+        decision = PB.decideTrade(value.incoming, value.outgoing, rng);
+        state.tradeDecisions[key] = decision;
+      }
+
+      if (decision.accepted) {
+        // Both new charts are worked out before either is stored.
+        var userChart = PB.userChartAfterTrade(state.depthChart, give, get, PB.getPlayer);
+        var cpuChart = PB.cpuChartAfterTrade(partner.depthChart, give, get, PB.getPlayer);
+        state.depthChart = userChart;
+        partner.depthChart = cpuChart;
+        state.retainedPlayerIds = PB.chartIds(userChart);
+        clearOffer();
+        state.screen = "team";
+      }
+      state.tradeResult = { franchiseId: partnerId, accepted: decision.accepted, give: give, get: get };
+      emit();
+      return decision.accepted;
+    },
+
+    // Wipes everything and returns to the home screen.
+    newPlaythrough: function () {
+      state = blank();
+      emit();
+    },
+
+    /* ----- Navigation ----- */
+
+    // Back navigation. Choices are kept so the player can adjust them.
+    // A confirmed roster is final: there is no way back from it.
+    back: function () {
+      if (state.screen === "trade") {
+        state.tradeResult = null;
+        if (state.tradeFranchiseId) {
+          state.tradeFranchiseId = null;
+          clearOffer();
+        } else {
+          state.screen = "team";
+        }
+      } else if (state.screen === "schedule") {
+        state.screen = state.viewFranchiseId ? "franchise" : "team";
+      } else if (state.screen === "franchise") {
+        state.viewFranchiseId = null;
+        state.screen = "league";
+      } else if (state.screen === "league") {
+        state.screen = "team";
+      } else if (state.screen === "cuts") {
+        state.screen = "draw";
+      } else if (state.screen === "draw") {
+        state.screen = "summary";
+      } else if (state.screen === "summary") {
+        state.confirmed = false;
+        state.screen = "teams";
+      } else if (state.screen === "teams") {
+        state.screen = "divisions";
+      } else if (state.screen === "divisions") {
+        state.screen = "home";
+      }
+      emit();
+    }
+  };
+})();
