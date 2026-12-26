@@ -1304,7 +1304,7 @@ body.reveal-open { overflow: hidden; }
   line-height: 1.1;
   letter-spacing: 0.02em;
   text-transform: uppercase;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .prow-name small {
   display: block;
@@ -1371,6 +1371,7 @@ body.reveal-open { overflow: hidden; }
 }
 
 /* My Team and opposing rosters: starters, bench, reserves */
+.lineup-view { margin-top: 14px; }
 .lineup { display: grid; gap: 16px; margin-top: 14px; }
 .lineup-head {
   display: flex;
@@ -1786,7 +1787,7 @@ body.reveal-open { overflow: hidden; }
   .pos-chips { max-width: 520px; }
   .trade-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
   .league-divs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px 18px; }
-  .lineup { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: start; }
+  .lineup { grid-template-columns: repeat(auto-fit, minmax(370px, 1fr)); gap: 18px; align-items: start; }
   .prow-list { max-width: 720px; }
   .count-row { grid-template-columns: 150px minmax(0, 1fr); align-items: center; gap: 10px; }
   .screen-team .count-row, .screen-franchise .count-row { max-width: 680px; }

@@ -7,6 +7,10 @@
  * can swap with the starter or bench player at their own position, and a
  * starter with the bench player.
  *
+ * The same 15 players can also be listed by position: all the point
+ * guards together, then the shooting guards, and so on, each in depth
+ * order with their role. Swap works the same way in either view.
+ *
  * It reads the lineup and the player records from state.js and opens the
  * player profile (founding-ui.js) when a row is tapped. It never changes a
  * player's ratings, attributes, position or seasons left, and it keeps no
@@ -28,6 +32,20 @@
   // The player picked to swap, while the user chooses who they swap with.
   // Display state only; the depth chart itself lives in state.js.
   var swapFrom = null;
+
+  // How a roster is grouped on screen: "role" (starters, bench, reserves)
+  // or "position". A display preference only, shared by My Team and
+  // opposing rosters.
+  var lineupView = "role";
+  var VIEWS = [["role", "By role"], ["position", "By position"]];
+
+  function viewToggle() {
+    return '<div class="seg-group lineup-view"><span class="seg-label">View</span>' +
+      '<div class="seg" role="group" aria-label="View">' + VIEWS.map(function (v) {
+        return '<button type="button" class="seg-btn" aria-pressed="' + (v[0] === lineupView) + '" data-action="lineup-view" data-id="lineup-view-' +
+          v[0] + '" data-value="' + v[0] + '">' + v[1] + "</button>";
+      }).join("") + "</div></div>";
+  }
 
   var GROUPS = [["starters", "Starters", "starter"], ["bench", "Bench", "bench"], ["reserves", "Reserves", "reserve"]];
 
@@ -52,23 +70,42 @@
         '" data-player="' + player.id + '" aria-label="' + esc(aria) + '"' + (picked && !isPicked && !isTarget ? " disabled" : "") + ">" + label + "</button>" };
   }
 
-  // A franchise's roster as three lists, plus how many it has at each
-  // position. With `canSwap`, each row gets a Swap button.
+  // One row of a roster list. `role` is the player's role id; `note` is
+  // shown under the name (the role, in the position view).
+  function lineupRow(p, role, canSwap, picked, pickedRole, note) {
+    if (!canSwap) return ui.playerRow(p, { note: note });
+    var swap = swapButton(p, role, picked, pickedRole);
+    return ui.playerRow(p, { note: note, side: swap.html,
+      cls: swap.isPicked ? "is-picked" : (swap.isTarget ? "is-target" : (picked ? "is-dim" : "")) });
+  }
+
+  // A franchise's roster as lists, plus how many it has at each position:
+  // three lists by role, or five by position, as the view is set. With
+  // `canSwap`, each row gets a Swap button.
   function lineup(franchiseId, canSwap, picked) {
     var data = sel.getLineup(franchiseId);
     var pickedRole = picked ? sel.getRole(picked.id).id : null;
-    var groups = GROUPS.map(function (g) {
-      var players = data[g[0]];
-      return '<section class="lineup-group" aria-label="' + g[1] + '">' +
-        '<h2 class="lineup-head">' + g[1] + "<small>Avg " + average(players) + "</small></h2>" +
-        ui.rowHead(canSwap) + players.map(function (p) {
-          if (!canSwap) return ui.playerRow(p);
-          var swap = swapButton(p, g[2], picked, pickedRole);
-          return ui.playerRow(p, { side: swap.html, cls: swap.isPicked ? "is-picked" : (swap.isTarget ? "is-target" : (picked ? "is-dim" : "")) });
-        }).join("") + "</section>";
-    }).join("");
+    var groups;
+    if (lineupView === "position") {
+      groups = sel.getFranchiseChart(franchiseId).map(function (row) {
+        return '<section class="lineup-group" aria-label="' + esc(row.position.name) + '">' +
+          '<h2 class="lineup-head">' + esc(row.position.name) + "<small>" + row.slots.length + " players</small></h2>" +
+          ui.rowHead(canSwap) + row.slots.map(function (entry) {
+            return lineupRow(entry.player, entry.role.id, canSwap, picked, pickedRole, entry.role.name);
+          }).join("") + "</section>";
+      }).join("");
+    } else {
+      groups = GROUPS.map(function (g) {
+        var players = data[g[0]];
+        return '<section class="lineup-group" aria-label="' + g[1] + '">' +
+          '<h2 class="lineup-head">' + g[1] + "<small>Avg " + average(players) + "</small></h2>" +
+          ui.rowHead(canSwap) + players.map(function (p) {
+            return lineupRow(p, g[2], canSwap, picked, pickedRole, "");
+          }).join("") + "</section>";
+      }).join("");
+    }
     return '<div class="count-row"><span class="count-label">Players by position</span>' +
-      '<div class="pos-chips">' + ui.countChips(data.counts) + "</div></div>" +
+      '<div class="pos-chips">' + ui.countChips(data.counts) + "</div></div>" + viewToggle() +
       '<div class="lineup">' + groups + "</div>";
   }
   ui.lineup = function (franchiseId) { return lineup(franchiseId, false, null); };
@@ -128,6 +165,11 @@
       swapFrom = null;
       if (!sel.swapRoles(from, playerId)) ui.render();  // a refused swap still clears the pick
     }
+  };
+
+  ui.actions["lineup-view"] = function (id, el) {
+    lineupView = el.getAttribute("data-value") === "position" ? "position" : "role";
+    ui.render();
   };
 
   document.addEventListener("keydown", function (event) {
