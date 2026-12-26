@@ -19,7 +19,11 @@
   "use strict";
   var PB = (window.PB = window.PB || {});
   var KEY = "planet-basketball.save";
-  var SCHEMA = 1;
+  // Schema 2 (V0.12.1) allows two to seven players at a position. A
+  // schema 1 save, with three at every position, is a valid schema 2 save
+  // as it stands, so it is read without being changed.
+  var SCHEMA = 2;
+  var READABLE = [1, 2];
 
   // What the game is doing, in words, from the screen it is on.
   function phaseOf(state) {
@@ -45,7 +49,7 @@
     try {
       var data = JSON.parse(raw);
       var st = data && data.state;
-      if (!data || data.app !== "planet-basketball" || data.schema !== SCHEMA || !st || typeof st !== "object" ||
+      if (!data || data.app !== "planet-basketball" || READABLE.indexOf(data.schema) === -1 || !st || typeof st !== "object" ||
           !PB.getFranchise(st.franchiseId) || !PB.getMode(st.modeId) || !Array.isArray(st.foundingPool)) {
         return { ok: false };
       }

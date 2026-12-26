@@ -8,7 +8,8 @@
  *                  + bench average   x 0.30
  *                  + reserve average x 0.10)
  *
- * It is a display figure only. It is never stored, so a role swap or a
+ * The reserve average is over the five reserves, whatever positions they
+ * play. It is a display figure only. It is never stored, so a role swap or a
  * trade changes it the next time it is read, and it plays no part in
  * trade values. The same sum is used for the user and every CPU franchise.
  * The weights are provisional and decide nothing about game results.
@@ -21,21 +22,23 @@
 
   PB.TEAM_OVR_WEIGHTS = [0.60, 0.30, 0.10];  // in PB.ROLES order: starter, bench, reserve
 
-  // The average current overall of each role, in PB.ROLES order, or null
-  // if the depth chart is not complete.
+  // The average current overall of the five starters, the five bench
+  // players and the five reserves, in that order, or null if the depth
+  // chart is not a complete roster. Which positions the reserves play
+  // makes no difference.
   PB.roleAverages = function (chart, getPlayer) {
-    if (!chart) return null;
-    var totals = PB.ROLES.map(function () { return 0; });
+    if (!PB.isRosterChart(chart)) return null;
+    var totals = [0, 0, 0];
     var complete = PB.POSITIONS.every(function (position) {
-      var ids = chart[position.id];
-      return Array.isArray(ids) && ids.length === PB.ROLES.length && ids.every(function (id, role) {
+      return chart[position.id].every(function (id, i) {
         var player = getPlayer(id);
         if (!player) return false;
-        totals[role] += player.currentRating;
+        totals[Math.min(i, 2)] += player.currentRating;
         return true;
       });
     });
-    return complete ? totals.map(function (t) { return t / PB.POSITIONS.length; }) : null;
+    var sizes = [PB.POSITIONS.length, PB.POSITIONS.length, PB.RESERVE_COUNT];
+    return complete ? totals.map(function (t, i) { return t / sizes[i]; }) : null;
   };
 
   // A franchise's Team OVR from its depth chart, or null without a

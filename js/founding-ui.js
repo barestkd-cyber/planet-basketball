@@ -1,6 +1,8 @@
 /*
  * Planet Basketball — founding roster UI (Builds 2–8): card draw, the
- * two-player cut, and the player profile. The confirmed roster opens
+ * two-player cut, and the player profile. Full cards appear when a pack is
+ * opened; after that, and on the cut screen, players are listed as compact
+ * rows (rows.js). The confirmed roster opens
  * My Team (team-ui.js).
  *
  * Reads the draws (founding-deck.js) and the generated player records held
@@ -125,8 +127,8 @@
 
     var groups = PB.FOUNDING_DRAWS.filter(function (d) { return sel.isRevealed(d.id); }).map(function (draw) {
       return '<h3 class="group-label">' + esc(draw.name) + "</h3>" +
-        '<div class="card-grid">' + draw.playerIds.map(function (id) {
-          return cardButton(PB.getFoundingPlayer(id));
+        '<div class="prow-list">' + ui.rowHead(false) + draw.playerIds.map(function (id) {
+          return ui.playerRow(PB.getFoundingPlayer(id));
         }).join("") + "</div>";
     }).join("");
 
@@ -137,7 +139,7 @@
       '<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="' + total + '" aria-valuenow="' + revealed.length + '" aria-label="Players revealed">' +
       '<span class="progress-fill" style="width:' + (revealed.length / total * 100) + '%"></span></div>' +
       '<div class="draw-row">' + tiles + "</div>" +
-      (groups ? '<h2 class="section-label left">Your players</h2><p class="tap-hint">Tap a card to see attributes.</p>' + groups : "") +
+      (groups ? '<h2 class="section-label left">Your players</h2><p class="tap-hint">Tap a player for details.</p>' + groups : "") +
       bottomBar("Players revealed", revealed.length + "/" + total, "Finalize Roster", "to-cuts", allDone) +
       "</section>";
   }
@@ -286,21 +288,23 @@
 
   /* ---------- Screen: choose two cuts ---------- */
 
-  // How the cut screen is laid out and ordered. Display preference only:
-  // it never touches the player records or the cut choices.
-  var cutView = "cards";   // "cards" | "list"
-  var cutSort = "draw";    // "draw" | "overall" | "potential"
+  // How the cut list is ordered. Display preference only: it never
+  // touches the player records or the cut choices.
+  var cutSort = "draw";    // "draw" | "position" | "overall" | "potential"
 
-  var CUT_VIEWS = [["cards", "Cards"], ["list", "List"]];
-  var CUT_SORTS = [["draw", "Draw order"], ["overall", "Overall"], ["potential", "Potential"]];
+  var CUT_SORTS = [["draw", "Draw order"], ["position", "Position"], ["overall", "Overall"], ["potential", "Potential"]];
 
   // Highest first. Ties fall back to the other rating, then draw order.
+  // By position: in position order, strongest first within each.
   function sortForCuts(players) {
     if (cutSort === "draw") return players;
     var first = cutSort === "potential" ? "potentialRating" : "currentRating";
     var second = cutSort === "potential" ? "currentRating" : "potentialRating";
+    function place(p) {
+      return cutSort === "position" ? PB.POSITIONS.indexOf(PB.getPosition(p.position)) : 0;
+    }
     return players.map(function (p, i) { return { p: p, i: i }; }).sort(function (a, b) {
-      return b.p[first] - a.p[first] || b.p[second] - a.p[second] || a.i - b.i;
+      return place(a.p) - place(b.p) || b.p[first] - a.p[first] || b.p[second] - a.p[second] || a.i - b.i;
     }).map(function (x) { return x.p; });
   }
 
@@ -312,55 +316,22 @@
       }).join("") + "</div></div>";
   }
 
-  // Opens the profile from the cut screen, where tapping the card itself
-  // toggles the cut.
-  function statsButton(p, label) {
-    return '<button type="button" class="stats-btn" data-action="profile" data-id="stats-' + p.id +
-      '" data-player="' + p.id + '" aria-label="' + esc(p.name) + ', view attributes">' + label + "</button>";
-  }
-
-  function cutRow(p) {
-    var cut = sel.isCut(p.id);
-    var draw = PB.getDraw(p.drawId);
-    var tier = PB.getTier(p.currentTier);
-    var potential = PB.getTier(p.potentialTier);
-    return '<div class="cut-line"><button type="button" class="cut-row frame-' + tier.id + (cut ? " is-cut" : "") + '" aria-pressed="' + cut +
-      '" data-action="cut" data-id="' + p.id + '">' +
-      '<span class="row-ovr"><b>' + p.currentRating + "</b><small>" + esc(tier.name) + "</small></span>" +
-      '<span class="row-name"><b>' + esc(p.name) + "</b>" +
-      (cut ? '<small class="row-cut">Cut</small>'
-        : '<small><span class="row-pos">' + esc(p.position) + "</span>" +
-          '<span class="row-seasons">' + p.seasonsLeft + (p.seasonsLeft === 1 ? " season left" : " seasons left") + "</span>" +
-          '<span class="row-src">' + (draw.kind === "star" ? starIcon() : "") + esc(draw.name) + "</span></small>") +
-      "</span>" +
-      '<span class="row-pot tier-' + potential.id + '"><b>' + p.potentialRating + "</b><small>" + esc(potential.name) + "</small></span>" +
-      "</button>" + statsButton(p, "Stats") + "</div>";
-  }
-
   // Players kept at each position with the current cut marks, and what to
-  // change if a position does not have exactly three. Nothing is cut or
-  // moved automatically.
+  // change if a position has fewer than two. Nothing is cut or moved
+  // automatically.
   function positionStrip(cuts) {
     var counts = sel.getPositionCounts();
-    var chips = counts.map(function (c) {
-      var state = c.kept === c.needed ? "is-ok" : (c.kept > c.needed ? "is-over" : "is-under");
-      return '<span class="pos-chip ' + state + '"><b>' + esc(c.position.id) + "</b> " + c.kept + "/" + c.needed + "</span>";
-    }).join("");
+    var short = counts.filter(function (c) { return c.kept < c.needed; });
+    var left = PB.FOUNDING_CUTS - cuts;
+    var message = short.length
+      ? short.map(function (c) { return c.position.id + " is down to " + c.kept; }).join(" and ") +
+        ". Every position needs at least " + PB.MIN_PER_POSITION + ", so keep one of them."
+      : left > 0 ? "Choose " + left + " more to cut. Keep at least " + PB.MIN_PER_POSITION + " at every position."
+      : PB.ROSTER_SIZE + " players, at least " + PB.MIN_PER_POSITION + " at every position. Ready to confirm.";
 
-    var fixes = [];
-    counts.forEach(function (c) {
-      if (c.kept > c.needed) fixes.push("cut " + (c.kept - c.needed) + " " + c.position.id);
-    });
-    counts.forEach(function (c) {
-      if (c.kept < c.needed) fixes.push(c.position.id + " is down to " + c.kept + ", so undo a " + c.position.id + " cut");
-    });
-    var blocked = fixes.length > 0 && cuts >= PB.FOUNDING_CUTS;
-    var message = fixes.length
-      ? "Each position needs exactly " + PB.PLAYERS_PER_POSITION + ": " + fixes.join("; ") + "."
-      : "Three players at every position. Ready to confirm.";
-
-    return '<div class="pos-strip' + (blocked ? " is-blocked" : "") + (fixes.length ? "" : " is-ready") + '">' +
-      '<div class="pos-chips" aria-label="Players kept at each position">' + chips + "</div>" +
+    return '<div class="pos-strip' + (short.length ? " is-blocked" : (left > 0 ? "" : " is-ready")) + '">' +
+      '<div class="count-row"><span class="count-label">Kept by position</span><div class="pos-chips">' +
+      ui.countChips(counts.map(function (c) { return { position: c.position, count: c.kept }; })) + "</div></div>" +
       '<p class="pos-msg" role="status">' + message + "</p></div>";
   }
 
@@ -368,29 +339,22 @@
     var division = PB.getDivision(s.divisionId);
     var players = sel.getRevealedPlayers();
     var cuts = s.cutPlayerIds.length;
-    var ordered = sortForCuts(players);
-    var body;
 
-    if (cutView === "list") {
-      body = '<div class="cut-list">' +
-        '<div class="cut-line" aria-hidden="true"><div class="cut-list-head"><span>Overall</span><span>Player</span><span>Potential</span></div><span class="stats-gap"></span></div>' +
-        ordered.map(cutRow).join("") + "</div>";
-    } else {
-      body = '<div class="card-grid cut-grid">' + ordered.map(function (p) {
-        var cut = sel.isCut(p.id);
-        return '<div class="cut-cell"><button type="button" class="cut-card' + (cut ? " is-cut" : "") + '" aria-pressed="' + cut + '" data-action="cut" data-id="' + p.id + '">' +
-          playerCard(p) + '<span class="cut-stamp" aria-hidden="true">Cut</span></button>' + statsButton(p, "Attributes") + "</div>";
-      }).join("") + "</div>";
-    }
+    var rows = sortForCuts(players).map(function (p) {
+      var cut = sel.isCut(p.id);
+      var draw = PB.getDraw(p.drawId);
+      return ui.playerRow(p, { action: "cut", id: p.id, pressed: cut, cls: cut ? "is-cut" : "",
+        note: cut ? "Cut" : draw.name, noteCls: cut ? "prow-flag" : (draw.kind === "star" ? "prow-star" : ""),
+        side: ui.infoButton(p) });
+    }).join("");
 
     return '<section class="screen screen-cuts has-bar"' + ui.accentStyle(division) + ">" + ui.topBar("Cards") +
       contextStrip() +
       '<h1 class="screen-title" tabindex="-1">Finalize your <span class="thin">founding roster</span></h1>' +
-      '<p class="screen-sub">Tap two players to cut, leaving three at every position. Tap a cut player again to keep them.</p>' +
+      '<p class="screen-sub">Tap two players to cut, keeping at least two at every position. Tap a cut player again to keep them.</p>' +
       positionStrip(cuts) +
-      '<div class="cut-tools">' + segmented("View", "cut-view", CUT_VIEWS, cutView) +
-      segmented("Sort", "cut-sort", CUT_SORTS, cutSort) + "</div>" +
-      body +
+      '<div class="cut-tools">' + segmented("Sort", "cut-sort", CUT_SORTS, cutSort) + "</div>" +
+      '<div class="prow-list">' + ui.rowHead(true) + rows + "</div>" +
       bottomBar((players.length - cuts) + " players remaining", "Cuts " + cuts + "/" + PB.FOUNDING_CUTS,
         "Confirm Roster", "confirm-roster", sel.canConfirmRoster()) +
       "</section>";
@@ -419,13 +383,9 @@
       el.classList.add("nudge");
     });
   };
-  ui.actions["cut-view"] = function (id, el) {
-    cutView = el.getAttribute("data-value") === "list" ? "list" : "cards";
-    ui.render();
-  };
   ui.actions["cut-sort"] = function (id, el) {
     var value = el.getAttribute("data-value");
-    cutSort = value === "overall" || value === "potential" ? value : "draw";
+    cutSort = ["position", "overall", "potential"].indexOf(value) !== -1 ? value : "draw";
     ui.render();
   };
   ui.actions["confirm-roster"] = function () { sel.confirmRoster(); };

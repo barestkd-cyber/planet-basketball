@@ -18,8 +18,11 @@
  * V0.9.1: every record carries a generated first name and surname, and
  *          the full names in use are kept in a registry for the playthrough.
  *
- * Session-local: no saves, no backend. Nothing here simulates games,
- * trades, drafts or seasons.
+ * V0.12.1: a roster is 15 players with at least two at every position:
+ *          one starter and one bench player per position and five
+ *          reserves at any positions. Trades may cross positions.
+ *
+ * Nothing here simulates games, drafts or seasons.
  */
 (function () {
   "use strict";
@@ -53,8 +56,9 @@
       // and kept in step with the depth chart when a trade is made.
       retainedPlayerIds: [],
 
-      // Build 8 — roles by position, as player ids in PB.ROLES order:
-      // { PG: [starterId, benchId, reserveId], SG: [...], ... }.
+      // Build 8 — roles by position, as player ids:
+      // { PG: [starterId, benchId, reserveId, ...], SG: [...], ... }.
+      // Two to seven ids at a position, 15 in all (positions.js).
       // null until the roster is confirmed.
       depthChart: null,
 
@@ -153,8 +157,9 @@
   // Rosters as saved, for a playthrough whose league is intact: the user's
   // depth chart and every CPU franchise's, trades included. They are kept
   // only if together they place every active player in the league exactly
-  // once, each at their own position, three to a position, and no cut
-  // player. Otherwise returns null and each team falls back to the roster
+  // once, each at their own position, in a legal roster shape, and no
+  // cut player. A roster saved with three at every position is one such
+  // shape, so saves from before V0.12.1 come back unchanged. Otherwise returns null and each team falls back to the roster
   // it was founded with. Uses `next` as the playthrough being restored.
   function restoreRosters(saved, next) {
     var cut = {};
@@ -164,11 +169,10 @@
     });
     var seen = {};
     function copyChart(chart) {
-      if (!chart || typeof chart !== "object") return null;
+      if (!PB.isRosterChart(chart)) return null;
       var out = {};
       var ok = PB.POSITIONS.every(function (position) {
         var ids = chart[position.id];
-        if (!Array.isArray(ids) || ids.length !== PB.PLAYERS_PER_POSITION) return false;
         out[position.id] = ids.slice();
         return ids.every(function (id) {
           var player = PB.getPlayer(id);
@@ -356,13 +360,13 @@
   }
 
   // A stored depth chart as rows for display: one entry per position, each
-  // with its three roles and the player record in that role.
+  // with its players in depth order and the role each one holds.
   function chartRows(depthChart) {
     return PB.POSITIONS.map(function (position) {
       return {
         position: position,
         slots: depthChart[position.id].map(function (id, i) {
-          return { role: PB.ROLES[i], player: PB.getPlayer(id) };
+          return { role: PB.roleAt(i), player: PB.getPlayer(id) };
         })
       };
     });
@@ -374,6 +378,7 @@
 
   // How many revealed players would be kept at each position with the
   // current cut marks: [{ position, kept, needed }], in position order.
+  // `needed` is the fewest a position may have.
   function positionCounts() {
     var kept = revealedPlayerIds().filter(function (id) {
       return state.cutPlayerIds.indexOf(id) === -1;
@@ -382,17 +387,17 @@
       return {
         position: position,
         kept: kept.filter(function (p) { return p.position === position.id; }).length,
-        needed: PB.PLAYERS_PER_POSITION
+        needed: PB.MIN_PER_POSITION
       };
     });
   }
 
   function rosterIsBalanced() {
-    return positionCounts().every(function (c) { return c.kept === c.needed; });
+    return positionCounts().every(function (c) { return c.kept >= c.needed; });
   }
 
   // The starting arrangement: at each position, highest current overall is
-  // the starter, then bench, then reserve. Ties go to the lower player id.
+  // the starter, then bench, then any reserves. Ties go to the lower player id.
   function defaultDepthChart(playerIds) {
     var chart = {};
     PB.POSITIONS.forEach(function (position) {
@@ -407,13 +412,13 @@
   }
 
   // True if `chart` places exactly the given players, each once, each at
-  // their own position, three per position.
+  // their own position, in a legal roster shape.
   function isValidDepthChart(chart, playerIds) {
-    if (!chart || typeof chart !== "object") return false;
+    if (!PB.isRosterChart(chart)) return false;
     var seen = [];
     var ok = PB.POSITIONS.every(function (position) {
       var ids = chart[position.id];
-      return Array.isArray(ids) && ids.length === PB.PLAYERS_PER_POSITION && ids.every(function (id) {
+      return ids.every(function (id) {
         var player = PB.getFoundingPlayer(id);
         if (!player || player.position !== position.id) return false;
         if (playerIds.indexOf(id) === -1 || seen.indexOf(id) !== -1) return false;
@@ -690,7 +695,8 @@
     // Players kept at each position with the current cut marks.
     getPositionCounts: positionCounts,
 
-    // Exactly two cuts, leaving exactly three players at every position.
+    // Exactly two cuts, leaving 15 players with at least two at every
+    // position.
     canConfirmRoster: function () {
       return state.confirmed && allDrawsRevealed() &&
         unique(state.cutPlayerIds).length === PB.FOUNDING_CUTS && rosterIsBalanced();
@@ -716,7 +722,7 @@
     /* ----- Build 8: depth chart ----- */
 
     // The depth chart for display: one entry per position, in order, each
-    // with its three roles and the player record in that role.
+    // with its players in depth order and their roles.
     getDepthChart: function () {
       return state.depthChart ? chartRows(state.depthChart) : [];
     },
@@ -726,13 +732,14 @@
       var player = PB.getPlayer(playerId);
       if (!state.depthChart || !player) return null;
       var at = state.depthChart[player.position].indexOf(playerId);
-      return at === -1 ? null : PB.ROLES[at];
+      return at === -1 ? null : PB.roleAt(at);
     },
 
-    // Two players at the same position exchange roles. Nothing else moves
+    // Two players at the same position exchange roles: starter and bench,
+    // or a reserve with the starter or bench player. Nothing else moves
     // and no player record is touched. Returns false, changing nothing, if
-    // the players are the same, are not both on the roster, or play
-    // different positions.
+    // the players are the same, are not both on the roster, play different
+    // positions, or are both reserves.
     swapRoles: function (playerIdA, playerIdB) {
       if (!state.rosterConfirmed || !state.depthChart || playerIdA === playerIdB) return false;
       var a = PB.getPlayer(playerIdA);
@@ -742,6 +749,7 @@
       var ia = ids.indexOf(playerIdA);
       var ib = ids.indexOf(playerIdB);
       if (ia === -1 || ib === -1) return false;
+      if (ia >= PB.MIN_PER_POSITION && ib >= PB.MIN_PER_POSITION) return false;
       ids[ia] = playerIdB;
       ids[ib] = playerIdA;
       emit();
@@ -792,6 +800,22 @@
       if (franchiseId === state.franchiseId) return PB.selection.getDepthChart();
       var entry = state.league && state.league[franchiseId];
       return entry ? chartRows(entry.depthChart) : [];
+    },
+
+    // Any franchise's roster as the three groups it is shown in:
+    //   { starters: [5], bench: [5], reserves: [5], counts: [{ position, count }] }
+    // Starters and bench are in position order, one per position. Reserves
+    // are in position order too, with however many each position has.
+    getLineup: function (franchiseId) {
+      var rows = PB.selection.getFranchiseChart(franchiseId);
+      var lineup = { starters: [], bench: [], reserves: [], counts: [] };
+      rows.forEach(function (row) {
+        lineup.counts.push({ position: row.position, count: row.slots.length });
+        row.slots.forEach(function (entry, i) {
+          (i === 0 ? lineup.starters : i === 1 ? lineup.bench : lineup.reserves).push(entry.player);
+        });
+      });
+      return lineup;
     },
 
     // The 15 active players of any franchise, in depth-chart order.
@@ -878,7 +902,8 @@
     getTradePreview: function () {
       var partner = state.league && state.league[state.tradeFranchiseId];
       if (!partner || !state.depthChart) return null;
-      var check = PB.checkTrade(state.depthChart, partner.depthChart, state.tradeGive, state.tradeGet, PB.getPlayer);
+      var check = PB.checkTrade(state.depthChart, partner.depthChart, state.tradeGive, state.tradeGet, PB.getPlayer,
+        "The " + PB.getFranchise(state.tradeFranchiseId).name);
       if (!check.valid) return { check: check, outlook: null, previous: null };
       var key = PB.tradeKey(state.franchiseId, state.tradeFranchiseId, partner.depthChart, state.tradeGive, state.tradeGet);
       return {

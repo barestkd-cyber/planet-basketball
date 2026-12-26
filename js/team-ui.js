@@ -1,17 +1,19 @@
 /*
- * Planet Basketball — My Team (Build 8): the depth chart.
+ * Planet Basketball — My Team: the lineup (Build 8, list view V0.12.1).
  *
- * The team-management screen the game returns to. It shows the 15 retained
- * players as starter, bench and reserve at each of the five positions and
- * lets two players at the same position exchange roles.
+ * The team-management screen the game returns to. It lists the 15 active
+ * players in three groups: five starters and five bench players, one per
+ * position, and five reserves at whatever positions they play. A reserve
+ * can swap with the starter or bench player at their own position, and a
+ * starter with the bench player.
  *
- * It reads the depth chart and the player records from state.js and opens
- * the existing player profile (founding-ui.js) for details. It never
- * changes a player's ratings, attributes, position or seasons left, and it
- * keeps no copy of the player data.
+ * It reads the lineup and the player records from state.js and opens the
+ * player profile (founding-ui.js) when a row is tapped. It never changes a
+ * player's ratings, attributes, position or seasons left, and it keeps no
+ * copy of the player data.
  *
- * The same depth chart markup, without the Swap controls, shows opposing
- * rosters in league-ui.js (ui.depthChart).
+ * The same lists, without the Swap buttons, show opposing rosters in
+ * league-ui.js (ui.lineup).
  *
  * Not implemented, by design: drafts, playing games, multi-position
  * players.
@@ -27,61 +29,61 @@
   // Display state only; the depth chart itself lives in state.js.
   var swapFrom = null;
 
-  function seasonsText(n) {
-    return n + (n === 1 ? " season left" : " seasons left");
+  var GROUPS = [["starters", "Starters", "starter"], ["bench", "Bench", "bench"], ["reserves", "Reserves", "reserve"]];
+
+  function average(players) {
+    var total = 0;
+    players.forEach(function (p) { total += p.currentRating; });
+    return (total / players.length).toFixed(1);
   }
 
-  // One role at one position. `picked` is the player being swapped, if any.
-  // A read-only slot has no Swap control.
-  function slot(role, player, picked, readOnly) {
-    var tier = PB.getTier(player.currentTier);
-    var potential = PB.getTier(player.potentialTier);
+  // The Swap button beside a row. `picked` is the player being swapped
+  // and `pickedRole` their role id, if any.
+  function swapButton(player, role, picked, pickedRole) {
     var isPicked = picked && picked.id === player.id;
-    var isTarget = picked && !isPicked && picked.position === player.position;
-    var locked = picked && !isPicked && !isTarget;
-    var label = isPicked ? "Cancel" : (isTarget ? "Swap here" : "Swap");
-    var swapAria = isPicked ? "Cancel swapping " + player.name
+    var isTarget = picked && !isPicked && picked.position === player.position &&
+      !(role === "reserve" && pickedRole === "reserve");
+    var label = isPicked ? "Cancel" : (isTarget ? "Here" : "Swap");
+    var aria = isPicked ? "Cancel swapping " + player.name
       : isTarget ? "Swap " + picked.name + " with " + player.name
       : "Swap " + player.name + " with another " + player.position;
-
-    return '<div class="slot role-' + role.id + " frame-" + tier.id + (isPicked ? " is-picked" : "") + (isTarget ? " is-target" : "") + '">' +
-      '<div class="slot-head"><span class="slot-role">' + esc(role.name) + "</span>" +
-      (readOnly ? "" : '<button type="button" class="slot-swap" data-action="swap" data-id="swap-' + player.id + '" data-player="' + player.id +
-      '" aria-label="' + esc(swapAria) + '"' + (locked ? " disabled" : "") + ">" + label + "</button>") + "</div>" +
-      '<button type="button" class="slot-body" data-action="profile" data-id="slot-' + player.id + '" data-player="' + player.id +
-      '" aria-label="' + esc(player.name) + ', view details">' +
-      '<span class="row-ovr"><b>' + player.currentRating + "</b><small>" + esc(tier.name) + "</small></span>" +
-      '<span class="row-name"><b>' + esc(player.name) + "</b><small>" + seasonsText(player.seasonsLeft) + "</small></span>" +
-      '<span class="row-pot tier-' + potential.id + '"><b>' + player.potentialRating + "</b><small>Pot &middot; " + esc(potential.name) + "</small></span>" +
-      "</button></div>";
+    return { isPicked: isPicked, isTarget: isTarget,
+      html: '<button type="button" class="prow-side' + (isTarget ? " is-go" : "") + '" data-action="swap" data-id="swap-' + player.id +
+        '" data-player="' + player.id + '" aria-label="' + esc(aria) + '"' + (picked && !isPicked && !isTarget ? " disabled" : "") + ">" + label + "</button>" };
   }
 
-  // A whole depth chart: five position groups of three roles. `rows` comes
-  // from sel.getDepthChart() or sel.getFranchiseChart().
-  function depthChart(rows, picked, readOnly) {
-    return '<div class="depth-chart' + (readOnly ? " is-readonly" : "") + '">' + rows.map(function (group) {
-      var dim = picked && picked.position !== group.position.id;
-      return '<section class="depth-pos' + (dim ? " is-dim" : "") + '" aria-label="' + esc(group.position.name) + '">' +
-        '<h2 class="depth-pos-head"><span class="depth-pos-id">' + esc(group.position.id) + "</span>" + esc(group.position.name) + "</h2>" +
-        '<div class="depth-slots">' + group.slots.map(function (entry) {
-          return slot(entry.role, entry.player, picked, readOnly);
-        }).join("") + "</div></section>";
-    }).join("") + "</div>";
+  // A franchise's roster as three lists, plus how many it has at each
+  // position. With `canSwap`, each row gets a Swap button.
+  function lineup(franchiseId, canSwap, picked) {
+    var data = sel.getLineup(franchiseId);
+    var pickedRole = picked ? sel.getRole(picked.id).id : null;
+    var groups = GROUPS.map(function (g) {
+      var players = data[g[0]];
+      return '<section class="lineup-group" aria-label="' + g[1] + '">' +
+        '<h2 class="lineup-head">' + g[1] + "<small>Avg " + average(players) + "</small></h2>" +
+        ui.rowHead(canSwap) + players.map(function (p) {
+          if (!canSwap) return ui.playerRow(p);
+          var swap = swapButton(p, g[2], picked, pickedRole);
+          return ui.playerRow(p, { side: swap.html, cls: swap.isPicked ? "is-picked" : (swap.isTarget ? "is-target" : (picked ? "is-dim" : "")) });
+        }).join("") + "</section>";
+    }).join("");
+    return '<div class="count-row"><span class="count-label">Players by position</span>' +
+      '<div class="pos-chips">' + ui.countChips(data.counts) + "</div></div>" +
+      '<div class="lineup">' + groups + "</div>";
   }
-  ui.depthChart = function (rows) { return depthChart(rows, null, true); };
+  ui.lineup = function (franchiseId) { return lineup(franchiseId, false, null); };
 
   function teamScreen(s) {
     var franchise = PB.getFranchise(s.franchiseId);
     var division = PB.getDivision(s.divisionId);
     var mode = PB.getMode(s.modeId);
-    var chart = sel.getDepthChart();
     var picked = swapFrom ? PB.getPlayer(swapFrom) : null;
     if (!picked || s.retainedPlayerIds.indexOf(picked.id) === -1) picked = swapFrom = null;
     var released = s.cutPlayerIds.map(PB.getFoundingPlayer);
 
     var hint = picked
       ? "Choose who <b>" + esc(picked.name) + "</b> swaps with at " + esc(picked.position) + ", or cancel."
-      : "Tap a player for details. Use Swap to change roles within a position.";
+      : "Tap a player for details. Swap moves a player between starter, bench and reserve at their own position.";
 
     return '<section class="screen screen-team"' + ui.accentStyle(division) + ">" + ui.topBar(null) +
       '<div class="roster-head">' +
@@ -102,7 +104,7 @@
       "</div>" +
       (ui.tradeNotice ? ui.tradeNotice(s) : "") +
       '<p class="depth-hint' + (picked ? " is-swapping" : "") + '" role="status">' + hint + "</p>" +
-      depthChart(chart, picked, false) +
+      lineup(franchise.id, true, picked) +
       '<p class="released"><span>Released</span> ' + released.map(function (p) { return esc(p.name); }).join(", ") + "</p>" +
       '<p class="restart"><button type="button" class="hub-btn exit-btn" data-action="save-exit" data-id="save-exit"><b>Save &amp; Exit</b><small>Back to the home screen</small></button>' +
       '<button type="button" class="text-btn" data-action="new-playthrough" data-id="new-playthrough">Start a new playthrough</button></p>' +

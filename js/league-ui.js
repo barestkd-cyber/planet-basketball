@@ -2,10 +2,10 @@
  * Planet Basketball — League (Build 9): browse all 30 franchises and look
  * at any opposing roster.
  *
- * The League screen lists the six divisions and their five franchises.
- * Choosing an opposing franchise opens its depth chart, read-only, drawn
- * with the same markup as My Team (ui.depthChart in team-ui.js) and the
- * same player profile. Choosing the user's own franchise opens My Team.
+ * The League screen lists the six divisions and their five franchises as
+ * compact rows: logo, name and Team OVR. Choosing an opposing franchise
+ * opens its roster, read-only, as the same three lists as My Team
+ * (ui.lineup in team-ui.js) with the same player profile. Choosing the user's own franchise opens My Team.
  *
  * It only reads the league from state.js. Nothing here generates, rerolls
  * or changes a player.
@@ -28,7 +28,7 @@
           '" aria-label="' + esc(franchise.name) + (isMine ? ", your team" : "") + ", overall " + sel.getTeamOverall(franchise.id) + '">' +
           '<span class="league-team-art">' + ui.franchiseArt(franchise) + "</span>" +
           '<span class="league-team-name">' + esc(franchise.name) +
-          (isMine ? '<span class="league-team-tag">Your team</span>' : "") + '<span class="league-team-ovr">' + ui.ovrTag(franchise.id) + "</span></span></button>";
+          (isMine ? '<span class="league-team-tag">Your team</span>' : "") + "</span>" + ui.ovrTag(franchise.id) + "</button>";
       }).join("");
       return '<section class="league-div"' + ui.accentStyle(division) + ' aria-label="' + esc(division.name) + ' Division">' +
         '<h2 class="league-div-head"><span class="league-div-art">' + ui.divisionArt(division) + "</span>" +
@@ -61,7 +61,7 @@
       "<b>Schedule</b><small>" + PB.GAMES_PER_SEASON + " games</small></button></div>" +
       "</div>" +
       '<p class="depth-hint">Tap a player for details.</p>' +
-      ui.depthChart(sel.getFranchiseChart(franchise.id)) +
+      ui.lineup(franchise.id) +
       '<p class="restart"><button type="button" class="text-btn" data-action="open-team">Back to My Team</button></p>' +
       "</section>";
   }

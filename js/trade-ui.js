@@ -2,8 +2,10 @@
  * Planet Basketball — Trade Block (Build 11).
  *
  * Two views on one screen: a list of the 29 other franchises, then, with
- * one chosen, both rosters side by side. Tapping a player adds them to the
- * offer or takes them out; Stats opens the usual player profile. The panel
+ * one chosen, both rosters side by side as compact rows. Tapping a row adds
+ * that player to the offer or takes them out; Info opens the usual player
+ * profile. Players may be of any positions, as long as both teams end with
+ * 15 players and at least two at each position. The panel
  * above the rosters says whether the offer is legal and how the other team
  * is likely to answer, and the bar at the bottom submits it.
  *
@@ -35,7 +37,7 @@
       var teams = PB.getFranchisesIn(division.id).filter(function (f) { return f.id !== s.franchiseId; }).map(function (franchise) {
         return '<button type="button" class="league-team" data-action="trade-partner" data-id="' + franchise.id + '">' +
           '<span class="league-team-art">' + ui.franchiseArt(franchise) + "</span>" +
-          '<span class="league-team-name">' + esc(franchise.name) + '<span class="league-team-ovr">' + ui.ovrTag(franchise.id) + "</span></span></button>";
+          '<span class="league-team-name">' + esc(franchise.name) + "</span>" + ui.ovrTag(franchise.id) + "</button>";
       }).join("");
       return '<section class="league-div"' + ui.accentStyle(division) + ' aria-label="' + esc(division.name) + ' Division">' +
         '<h2 class="league-div-head"><span class="league-div-art">' + ui.divisionArt(division) + "</span>" +
@@ -51,43 +53,31 @@
 
   /* ---------- Building an offer ---------- */
 
-  function playerRow(entry, picked, verb) {
-    var p = entry.player;
-    var tier = PB.getTier(p.currentTier);
-    var potential = PB.getTier(p.potentialTier);
-    return '<div class="cut-line"><button type="button" class="cut-row trade-row frame-' + tier.id + (picked ? " is-picked" : "") +
-      '" aria-pressed="' + picked + '" data-action="trade-toggle" data-id="' + p.id + '">' +
-      '<span class="row-ovr"><b>' + p.currentRating + "</b><small>" + esc(tier.name) + "</small></span>" +
-      '<span class="row-name"><b>' + esc(p.name) + "</b>" +
-      (picked ? '<small class="row-picked">' + verb + "</small>"
-        : "<small>" + '<span class="row-seasons">' + esc(entry.role.name) + " &middot; " + p.seasonsLeft + (p.seasonsLeft === 1 ? " season" : " seasons") + "</span></small>") +
-      "</span>" +
-      '<span class="row-pot tier-' + potential.id + '"><b>' + p.potentialRating + "</b><small>" + esc(potential.name) + "</small></span>" +
-      '</button><button type="button" class="stats-btn" data-action="profile" data-id="stats-' + p.id +
-      '" data-player="' + p.id + '" aria-label="' + esc(p.name) + ', view attributes">Stats</button></div>';
-  }
-
   function side(title, franchise, rows, pickedIds, verb) {
+    var list = "";
+    rows.forEach(function (group) {
+      group.slots.forEach(function (entry) {
+        var picked = pickedIds.indexOf(entry.player.id) !== -1;
+        list += ui.playerRow(entry.player, { action: "trade-toggle", id: entry.player.id, pressed: picked,
+          cls: picked ? "is-picked" : "", note: picked ? verb : entry.role.name, noteCls: picked ? "prow-flag" : "",
+          side: ui.infoButton(entry.player) });
+      });
+    });
     return '<section class="trade-side" aria-label="' + esc(franchise.name) + ' roster">' +
       '<h2 class="trade-side-head"><span class="trade-side-art">' + ui.franchiseArt(franchise) + "</span>" +
       "<span><small>" + title + "</small>" + esc(franchise.name) + "</span>" + ui.ovrTag(franchise.id) +
       '<span class="trade-count">' + pickedIds.length + "</span></h2>" +
-      rows.map(function (group) {
-        return '<div class="trade-pos"><h3 class="trade-pos-head"><span class="depth-pos-id">' + esc(group.position.id) + "</span>" +
-          esc(group.position.name) + '</h3><div class="cut-list">' +
-          group.slots.map(function (entry) {
-            return playerRow(entry, pickedIds.indexOf(entry.player.id) !== -1, verb);
-          }).join("") + "</div></div>";
-      }).join("") + "</section>";
+      ui.rowHead(true) + list + "</section>";
   }
 
-  // The offer panel: position balance, what is wrong, or the likely answer.
+  // The offer panel: each team's players by position after the trade, what
+  // is wrong with the offer, or the likely answer.
   function offerPanel(s, partner, preview) {
     var check = preview.check;
-    var chips = check.positions.map(function (p) {
-      var cls = !p.give && !p.get ? "" : (p.give === p.get ? " is-ok" : " is-under");
-      return '<span class="pos-chip' + cls + '"><b>' + esc(p.position.id) + "</b> " + p.give + " for " + p.get + "</span>";
-    }).join("");
+    function counts(key) {
+      return ui.countChips(check.positions.map(function (p) { return { position: p.position, count: p[key] }; }),
+        check.positions.map(function (p) { return p[key + "Was"]; }));
+    }
 
     var cls = "";
     var message;
@@ -102,12 +92,13 @@
       message = "The " + esc(partner.name) + " already turned this exact offer down. Change it to ask again.";
     } else {
       cls = " is-ready";
-      message = "Both teams keep three players at every position. Likely answer from the " + esc(partner.name) + ": <b>" +
+      message = "Both teams keep 15 players with at least two at every position. Likely answer from the " + esc(partner.name) + ": <b>" +
         esc(preview.outlook.name) + "</b>. This is an estimate, not a promise.";
     }
 
     return '<div class="pos-strip trade-panel' + cls + '">' +
-      '<div class="pos-chips" aria-label="Players sent for players received at each position">' + chips + "</div>" +
+      (check.positions.length ? '<div class="count-row"><span class="count-label">You after</span><div class="pos-chips">' + counts("user") + "</div></div>" +
+        '<div class="count-row"><span class="count-label">' + esc(partner.name) + ' after</span><div class="pos-chips">' + counts("cpu") + "</div></div>" : "") +
       '<p class="pos-msg" role="status">' + message + "</p>" +
       (s.tradeGive.length || s.tradeGet.length ? '<p class="trade-offer"><span><b>You send</b> ' + (names(s.tradeGive) || "nobody yet") +
         "</span><span><b>You get</b> " + (names(s.tradeGet) || "nobody yet") + "</span>" +
@@ -150,7 +141,7 @@
     if (!r || !r.accepted) return "";
     return '<div class="trade-note" role="status"><p><b>Trade accepted.</b> The ' + esc(PB.getFranchise(r.franchiseId).name) +
       " sent you " + names(r.get) + ". You sent " + names(r.give) +
-      ". New players took the open roles; use Swap to rearrange.</p>" +
+      ". Open starter and bench places went to the strongest player available; everyone else is a reserve. Use Swap to rearrange.</p>" +
       '<button type="button" class="text-btn" data-action="trade-dismiss" data-id="trade-dismiss">Dismiss</button></div>';
   };
 

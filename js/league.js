@@ -6,6 +6,8 @@
  * (PB.generateFoundingPool in tier-generator.js: three five-player packs
  * with one player per position, plus two Star Cards), then two cuts that
  * leave three players at each position, then starter, bench and reserve.
+ * Three per position is only where a CPU franchise starts: trades can
+ * move it anywhere inside the roster rules (positions.js).
  *
  * No franchise gets different odds, bonuses or difficulty adjustments.
  *
@@ -52,11 +54,11 @@
     PB.POSITIONS.forEach(function (position) {
       var ranked = candidates.filter(function (p) { return p.position === position.id; })
         .sort(PB.compareStrength);
-      if (ranked.length < PB.PLAYERS_PER_POSITION) {
+      if (ranked.length < PB.FOUNDING_PER_POSITION) {
         throw new Error("Not enough " + position.id + " candidates for a roster");
       }
-      depthChart[position.id] = ranked.slice(0, PB.PLAYERS_PER_POSITION).map(function (p) { return p.id; });
-      ranked.slice(PB.PLAYERS_PER_POSITION).forEach(function (p) { cutPlayerIds.push(p.id); });
+      depthChart[position.id] = ranked.slice(0, PB.FOUNDING_PER_POSITION).map(function (p) { return p.id; });
+      ranked.slice(PB.FOUNDING_PER_POSITION).forEach(function (p) { cutPlayerIds.push(p.id); });
     });
     return { cutPlayerIds: cutPlayerIds, depthChart: depthChart };
   };

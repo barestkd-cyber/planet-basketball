@@ -27,6 +27,15 @@ const before = PB.teamOverall(c, g); [c.PG[0], c.PG[2]] = [c.PG[2], c.PG[0]]; co
 check("a role swap changes the rating: the roles count, not who was drawn where", before === 76 && after === 72, before + " -> " + after);
 check("no chart, a short chart or a missing player gives no rating", PB.teamOverall(null, g) === null && PB.teamOverall({ PG: [] }, g) === null && PB.teamOverall({ ...c, C: [c.C[0], c.C[1], "nobody"] }, g) === null);
 
+// flexible reserves (V0.12.1): starters 80, bench 72, and five reserves at uneven positions
+const flex = flat(80, 72, 0); const pg = id => { const idn = "r" + Math.random(); players[idn] = { id: idn, position: id, currentRating: 0 }; return idn; };
+PB.POSITIONS.forEach(pos => { flex[pos.id] = flex[pos.id].slice(0, 2); });
+[["PG", 70], ["PG", 65], ["PG", 60], ["SF", 55], ["C", 50]].forEach(([pos, r]) => { const id = pg(pos); players[id].currentRating = r; flex[pos].push(id); });
+check("flexible reserves: the reserve average is over the five reserves whatever their positions", PB.roleAverages(flex, g).join() === "80,72,60" && PB.teamOverall(flex, g) === 76);
+check("PG 5, SG 2, SF 3, PF 2, C 3 is a rated roster", PB.POSITIONS.map(p => flex[p.id].length).join() === "5,2,3,2,3");
+const short = { ...flex, SG: flex.SG.slice(0, 1) };
+check("a roster with one player at a position, or not 15 players, has no rating", PB.teamOverall(short, g) === null && PB.teamOverall({ ...flex, PG: flex.PG.slice(0, 4) }, g) === null);
+
 const seeded = seed => () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const league = PB.generateLeague("none", seeded(3)); const all = {}; Object.values(league).forEach(f => f.players.forEach(p => { all[p.id] = p; }));
 const ovrs = Object.values(league).map(f => PB.teamOverall(f.depthChart, id => all[id]));

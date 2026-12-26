@@ -48,15 +48,58 @@
 
   PB.ATTRIBUTES_PER_POSITION = 5;
 
-  // Roster shape (Build 8): three players at each position, one per role.
-  // Roles are depth-chart places, in order. They have nothing to do with
-  // which pack a player was drawn from.
+  // Roster shape (V0.12.1). Every team has 15 players: one starter and one
+  // bench player at each of the five positions, plus five reserves who can
+  // play any mix of positions. So a team has at least two players at every
+  // position and, because the other four positions need two each, at most
+  // seven at one.
+  //
+  // Roles have nothing to do with which pack a player was drawn from.
   PB.ROLES = [
     { id: "starter", name: "Starter" },
     { id: "bench", name: "Bench" },
     { id: "reserve", name: "Reserve" }
   ];
-  PB.PLAYERS_PER_POSITION = PB.ROLES.length;
+  PB.ROSTER_SIZE = 15;
+  PB.MIN_PER_POSITION = 2;
+  PB.MAX_PER_POSITION = PB.ROSTER_SIZE - PB.MIN_PER_POSITION * (PB.POSITIONS.length - 1);  // 7
+  PB.RESERVE_COUNT = PB.ROSTER_SIZE - PB.MIN_PER_POSITION * PB.POSITIONS.length;           // 5
+  // CPU franchises found their rosters with three at each position.
+  PB.FOUNDING_PER_POSITION = 3;
+
+  // A depth chart is { PG: [starterId, benchId, reserveId, ...], SG: ... }:
+  // at each position the first id is the starter, the second the bench
+  // player, and any others are reserves. The role held at place `index`:
+  PB.roleAt = function (index) {
+    return PB.ROLES[Math.min(index, PB.ROLES.length - 1)];
+  };
+
+  // True if `chart` has the shape of a legal roster: two or more ids at
+  // every position, 15 in all, none repeated. Says nothing about whether
+  // the ids are real players or play the position they are listed at.
+  PB.isRosterChart = function (chart) {
+    if (!chart || typeof chart !== "object") return false;
+    var seen = {};
+    var total = 0;
+    var ok = PB.POSITIONS.every(function (position) {
+      var ids = chart[position.id];
+      if (!Array.isArray(ids) || ids.length < PB.MIN_PER_POSITION) return false;
+      total += ids.length;
+      return ids.every(function (id) {
+        if (typeof id !== "string" || seen[id]) return false;
+        seen[id] = true;
+        return true;
+      });
+    });
+    return ok && total === PB.ROSTER_SIZE;
+  };
+
+  // The five reserve ids of a depth chart, in position order.
+  PB.chartReserves = function (chart) {
+    var ids = [];
+    PB.POSITIONS.forEach(function (position) { ids = ids.concat(chart[position.id].slice(PB.MIN_PER_POSITION)); });
+    return ids;
+  };
 
   // Provisional bounds for a single attribute value. Prototype defaults,
   // not final balance.

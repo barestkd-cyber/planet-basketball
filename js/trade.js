@@ -6,20 +6,23 @@
  * new values; it never changes a record or a roster. state.js applies an
  * accepted trade.
  *
- * A depth chart here is { PG: [starterId, benchId, reserveId], ... } and
- * `getPlayer(id)` returns a player record.
+ * A depth chart here is { PG: [starterId, benchId, reserveId, ...], ... }
+ * (see positions.js) and `getPlayer(id)` returns a player record.
  *
  * Approved rules:
- *   Legality   Both teams keep 15 players, three at each position. Both
- *              rosters are full, so an offer must send and receive the
- *              same number of players at every position.
+ *   Legality   Both teams keep 15 players with at least two at every
+ *              position (V0.12.1). An offer must send and receive the
+ *              same number of players, but they need not play the same
+ *              positions: a point guard for a small forward is fine if
+ *              both rosters stay legal.
  *   Base value (OVR - 50)
  *              + max(0, POT - OVR) x 0.6 x min(seasons / 10, 1)
  *              + seasons x 1.2
  *   Team fit   x 1.15 starter, x 1.00 bench, x 0.90 reserve, judged from
  *              the CPU franchise's side: its outgoing players by the roles
- *              they hold now, incoming players by the roles they would
- *              hold on its roster after the whole package.
+ *              they hold now, incoming players by their rank at their own
+ *              position on its roster after the whole package: best
+ *              overall starter, second bench, any others reserve.
  *   Decision   One multiplier, uniform from 0.85 to 1.15, for the whole
  *              package. The CPU accepts when
  *              incoming x multiplier >= outgoing.
@@ -71,9 +74,13 @@
 
   // Checks an offer: `give` are the user's players offered, `get` the CPU
   // franchise's players asked for. Returns
-  //   { valid, problems: [text], positions: [{ position, give, get }] }.
-  // A problem is a sentence the user can act on.
-  PB.checkTrade = function (userChart, cpuChart, give, get, getPlayer) {
+  //   { valid, problems: [text],
+  //     positions: [{ position, give, get, user, cpu, userWas, cpuWas }] }
+  // where user and cpu are how many players each team would have at that
+  // position after the trade, and userWas and cpuWas how many they have
+  // now. A problem is a sentence the user can act on; `cpuName` is what to
+  // call the other team in one.
+  PB.checkTrade = function (userChart, cpuChart, give, get, getPlayer, cpuName) {
     var problems = [];
     var userIds = PB.chartIds(userChart);
     var cpuIds = PB.chartIds(cpuChart);
@@ -87,7 +94,12 @@
       function count(ids) {
         return ids.filter(function (id) { return getPlayer(id).position === position.id; }).length;
       }
-      return { position: position, give: count(give), get: count(get) };
+      var sent = count(give);
+      var got = count(get);
+      var userWas = userChart[position.id].length;
+      var cpuWas = cpuChart[position.id].length;
+      return { position: position, give: sent, get: got, userWas: userWas, cpuWas: cpuWas,
+        user: userWas - sent + got, cpu: cpuWas - got + sent };
     });
     if (!give.length && !get.length) {
       problems.push("Choose players from both rosters to build an offer.");
@@ -96,10 +108,15 @@
     } else if (!get.length) {
       problems.push("Choose who you want in return.");
     } else {
+      if (give.length !== get.length) {
+        problems.push("You are sending " + give.length + " and asking for " + get.length +
+          ". Both rosters stay at " + PB.ROSTER_SIZE + ", so a trade must swap the same number of players.");
+      }
+      var min = PB.MIN_PER_POSITION;
       positions.forEach(function (p) {
-        if (p.give === p.get) return;
-        problems.push("You are sending " + p.give + " " + p.position.id + " and getting " + p.get +
-          ". Each position must stay at three players on both teams.");
+        if (p.user < min) problems.push("You would have " + p.user + " " + p.position.id + ". Every team needs at least " + min + " at each position.");
+        if (p.cpu < min) problems.push((cpuName || "The other team") + " would have " + p.cpu + " " + p.position.id +
+          ". Every team needs at least " + min + " at each position.");
       });
     }
     return { valid: problems.length === 0, problems: problems, positions: positions };
@@ -112,7 +129,7 @@
     PB.POSITIONS.forEach(function (position) {
       players.filter(function (p) { return p.position === position.id; })
         .sort(PB.compareStrength)
-        .forEach(function (p, i) { roles[p.id] = i; });
+        .forEach(function (p, i) { roles[p.id] = Math.min(i, PB.ROLES.length - 1); });
     });
     return roles;
   };
@@ -128,7 +145,7 @@
     var outgoing = 0;
     get.forEach(function (id) {
       var player = getPlayer(id);
-      outgoing += PB.baseTradeValue(player) * fit[cpuChart[player.position].indexOf(id)];
+      outgoing += PB.baseTradeValue(player) * fit[Math.min(cpuChart[player.position].indexOf(id), fit.length - 1)];
     });
 
     var projected = PB.chartIds(cpuChart)
@@ -169,9 +186,9 @@
       PB.chartIds(cpuChart).sort().join(",")].join("|");
   };
 
-  // The CPU franchise's depth chart after a trade: at each position it
-  // traded at, the three players are put back in strength order. Other
-  // positions are returned as they were.
+  // The CPU franchise's depth chart after a trade. A position that gained
+  // a player is put back in strength order. A position that only lost
+  // players keeps its order, so the next strongest moves up.
   PB.cpuChartAfterTrade = function (cpuChart, give, get, getPlayer) {
     var chart = {};
     PB.POSITIONS.forEach(function (position) {
@@ -179,23 +196,33 @@
       var arriving = give.filter(function (id) { return getPlayer(id).position === position.id; });
       chart[position.id] = arriving.length
         ? staying.concat(arriving).map(getPlayer).sort(PB.compareStrength).map(function (p) { return p.id; })
-        : cpuChart[position.id].slice();
+        : staying;
     });
     return chart;
   };
 
-  // The user's depth chart after a trade: every player who stays keeps the
-  // role the user gave them, and the roles left empty are filled by the
-  // new players, strongest first.
+  // The user's depth chart after a trade. A starter or bench player who
+  // stays keeps that role. A starter or bench place left empty goes to the
+  // strongest player at that position who is not already starting or on
+  // the bench, new arrivals included. Everyone else is a reserve: those
+  // who already were, in the order they were in, then the new arrivals.
   PB.userChartAfterTrade = function (userChart, give, get, getPlayer) {
     var chart = {};
     PB.POSITIONS.forEach(function (position) {
-      var arriving = get.map(getPlayer)
-        .filter(function (p) { return p.position === position.id; })
-        .sort(PB.compareStrength);
-      chart[position.id] = userChart[position.id].map(function (id) {
-        return give.indexOf(id) === -1 ? id : arriving.shift().id;
+      var was = userChart[position.id];
+      function stays(id) { return give.indexOf(id) === -1; }
+      var lineup = [stays(was[0]) ? was[0] : null, stays(was[1]) ? was[1] : null];
+      var spare = was.slice(PB.MIN_PER_POSITION).filter(stays).concat(
+        get.map(getPlayer).filter(function (p) { return p.position === position.id; })
+          .sort(PB.compareStrength).map(function (p) { return p.id; }));
+      lineup = lineup.map(function (id) {
+        if (id) return id;
+        var best = spare.map(getPlayer).sort(PB.compareStrength)[0];
+        if (!best) return null;
+        spare.splice(spare.indexOf(best.id), 1);
+        return best.id;
       });
+      chart[position.id] = lineup.filter(Boolean).concat(spare);
     });
     return chart;
   };
