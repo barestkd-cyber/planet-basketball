@@ -41,11 +41,17 @@
   // minutes). A display preference only, shared by My Team and opposing
   // rosters.
   var lineupView = "role";
-  var VIEWS = [["role", "By role"], ["position", "By position"], ["rotation", "Rotation"]];
+  var VIEWS = [["role", "By role"], ["position", "By position"], ["rotation", "Rotation"], ["development", "Development"]];
+  // Build 16: the player whose attributes are open in Development, and
+  // whether the players who cannot develop are listed.
+  var devPlayer = null;
+  var devOthersOpen = false;
+  var devLastBuy = 0;
 
-  function viewToggle() {
+  // Development is the user's own; an opposing roster has three views.
+  function viewToggle(own) {
     return '<div class="seg-group lineup-view"><span class="seg-label">View</span>' +
-      '<div class="seg" role="group" aria-label="View">' + VIEWS.map(function (v) {
+      '<div class="seg" role="group" aria-label="View">' + VIEWS.filter(function (v) { return own || v[0] !== "development"; }).map(function (v) {
         return '<button type="button" class="seg-btn" aria-pressed="' + (v[0] === lineupView) + '" data-action="lineup-view" data-id="lineup-view-' +
           v[0] + '" data-value="' + v[0] + '">' + v[1] + "</button>";
       }).join("") + "</div></div>";
@@ -150,6 +156,75 @@
       '<div class="lineup lineup-rotation">' + blocks + reserveBlock + "</div>";
   }
 
+  // Build 16: Development. The bank and the latest game on top; then the
+  // players who took part in that game, as rows. Tapping one opens their
+  // five attributes, each with its price and one +1 button. Everyone
+  // else is listed below with the reason they cannot develop.
+  function development(franchiseId) {
+    var dev = sel.getDevelopment(franchiseId);
+    var game = dev.game;
+    var last;
+    if (!game) {
+      last = "No game played yet. Each game pays " + PB.XP.WIN + " XP for a win and " + PB.XP.LOSS + " for a loss.";
+    } else {
+      var home = game.home === franchiseId;
+      var won = home === (game.homeScore > game.awayScore);
+      var mine = home ? game.homeScore : game.awayScore, theirs = home ? game.awayScore : game.homeScore;
+      last = "Last game: " + (won ? "Won " : "Lost ") + mine + "&ndash;" + theirs + (home ? " vs " : " at ") +
+        esc(PB.getFranchise(home ? game.away : game.home).name) + " &middot; " +
+        (dev.xp ? "<b>+" + dev.xp + " XP</b>" : "no XP (played before XP was added)");
+    }
+    var migrated = dev.startRound > 1 && (!game || game.round < dev.startRound);
+    if (!dev.eligible.some(function (e) { return e.player.id === devPlayer; })) devPlayer = null;
+
+    function attrs(entry) {
+      var p = entry.player;
+      var options = sel.getUpgradeOptions(franchiseId, p.id);
+      var after = (PB.attributeSum(p) + 1) / PB.ATTRIBUTES_PER_POSITION;
+      var tierAfter = PB.tierForOverall(Math.min(after, PB.RATING_MAX));
+      var head = entry.left
+        ? "OVR <b>" + PB.formatRating(p.currentRating) + "</b> &rarr; <b>" + PB.formatRating(after) + "</b> with the next point" +
+          (tierAfter.id !== p.currentTier ? " (" + esc(tierAfter.name) + ")" : "") + " &middot; " + entry.left + " left before potential " + p.potentialRating
+        : "At potential " + p.potentialRating + ". No further upgrades.";
+      return '<div class="dev-attrs" role="group" aria-label="' + esc(p.name) + ' attributes"><p class="dev-preview">' + head + "</p><ul>" +
+        options.map(function (o) {
+          var label = o.blocked ? (o.blocked.code === "maxed" ? "Max" : o.blocked.code === "potential" ? "Capped" : o.price + " XP")
+            : "+1 &middot; " + o.price + " XP";
+          return '<li class="dev-attr"><span class="dev-attr-name">' + esc(o.name) + (o.blocked ? "<small>" + esc(o.blocked.text) + "</small>" : "") + "</span>" +
+            '<b class="dev-attr-val">' + o.value + "</b>" +
+            '<button type="button" class="dev-up" data-action="dev-up" data-id="dev-up-' + p.id + "-" + o.index + '" data-player="' + p.id +
+            '" data-index="' + o.index + '" data-value="' + o.value + '" aria-label="' +
+            esc(o.blocked ? o.name + " " + o.value + ": " + o.blocked.text : "Raise " + o.name + " from " + o.value + " to " + (o.value + 1) + " for " + o.price + " XP") + '"' +
+            (o.blocked ? " disabled" : "") + ">" + label + "</button></li>";
+        }).join("") + "</ul></div>";
+    }
+
+    var eligible = dev.eligible.map(function (entry) {
+      var p = entry.player;
+      var open = p.id === devPlayer;
+      var note = (entry.seconds / 60).toFixed(1) + " min \u00b7 " + (entry.left ? entry.left + " left" : "At potential");
+      return ui.playerRow(p, { action: "dev-pick", id: "dev-pick-" + p.id, pressed: open, note: note,
+        cls: open ? "is-picked" : (entry.left ? "" : "is-capped"), side: ui.infoButton(p) }) + (open ? attrs(entry) : "");
+    }).join("");
+
+    var others = dev.others.map(function (entry) {
+      return ui.playerRow(entry.player, { note: entry.role.name + " \u00b7 " + entry.reason, cls: "is-dim" });
+    }).join("");
+
+    return '<div class="rot-bar dev-bar"><p class="rot-total dev-bank" role="status"><b>' + dev.bank.balance + "</b> XP in the team bank</p>" +
+      '<p class="dev-ledger">Earned ' + dev.bank.earned + " &middot; spent " + dev.bank.spent + "</p></div>" +
+      '<p class="rot-note">' + last + "</p>" +
+      (migrated ? '<p class="rot-note dev-migrated">XP starts with your next game. Games played before this update pay none.</p>' : "") +
+      '<p class="rot-note">Spend XP on players who played in your latest game, one attribute point at a time. XP you keep carries over. Each row shows minutes played and the points left before potential.</p>' +
+      '<div class="lineup lineup-dev">' +
+      '<section class="lineup-group" aria-label="Players who can develop"><h2 class="lineup-head">Played last game<small>' + dev.eligible.length + " players</small></h2>" +
+      (dev.eligible.length ? ui.rowHead(true) + eligible
+        : '<p class="dev-empty">' + (game && !dev.known ? "Minutes were not recorded for your last game, so no one is eligible until you play again." : "No one yet. Play a game first.") + "</p>") + "</section>" +
+      '<section class="lineup-group" aria-label="Players who cannot develop now"><div class="rot-head"><h2 class="lineup-head">Not eligible<small>' + dev.others.length + " players</small></h2>" +
+      (dev.others.length ? '<button type="button" class="rot-flip" data-action="dev-others" data-id="dev-others" aria-expanded="' + devOthersOpen + '">' + (devOthersOpen ? "Hide" : "Show") + "</button>" : "") + "</div>" +
+      (devOthersOpen && dev.others.length ? ui.rowHead(false) + others : "") + "</section></div>";
+  }
+
   // A franchise's roster as lists, plus how many it has at each position:
   // three lists by role, or five by position, as the view is set. With
   // `canSwap`, each row gets a Swap button.
@@ -157,9 +232,10 @@
     var data = sel.getLineup(franchiseId);
     var pickedRole = picked ? sel.getRole(picked.id).id : null;
     var groups;
-    if (lineupView === "rotation") {
+    var view = lineupView === "development" && !canSwap ? "role" : lineupView;
+    if (view === "rotation" || view === "development") {
       groups = "";
-    } else if (lineupView === "position") {
+    } else if (view === "position") {
       groups = sel.getFranchiseChart(franchiseId).map(function (row) {
         return '<section class="lineup-group" aria-label="' + esc(row.position.name) + '">' +
           '<h2 class="lineup-head">' + esc(row.position.name) + "<small>" + row.slots.length + " players</small></h2>" +
@@ -178,8 +254,9 @@
       }).join("");
     }
     var head = '<div class="count-row"><span class="count-label">Players by position</span>' +
-      '<div class="pos-chips">' + ui.countChips(data.counts) + "</div></div>" + viewToggle();
-    if (lineupView === "rotation") return head + rotation(franchiseId, canSwap, picked);
+      '<div class="pos-chips">' + ui.countChips(data.counts) + "</div></div>" + viewToggle(canSwap);
+    if (view === "rotation") return head + rotation(franchiseId, canSwap, picked);
+    if (view === "development") return head + development(franchiseId);
     return head + '<div class="lineup">' + groups + "</div>";
   }
   ui.lineup = function (franchiseId) { return lineup(franchiseId, false, null); };
@@ -194,6 +271,8 @@
 
     var hint = picked
       ? "Choose who <b>" + esc(picked.name) + "</b> swaps with at " + esc(picked.position) + ", or cancel."
+      : lineupView === "development"
+        ? "Tap a player who played in your last game to see their attributes and upgrade prices."
       : lineupView === "rotation"
         ? "Starters and bench players share the minutes. Reserves do not play; swap one in to use them."
         : "Tap a player for details. Swap moves a player between starter, bench and reserve at their own position.";
@@ -204,7 +283,8 @@
       "<div>" +
       '<p class="summary-kicker">' + esc(franchise.name) + "</p>" +
       '<h1 class="screen-title" tabindex="-1">My <span class="thin">Team</span> ' + ui.ovrTag(franchise.id) + "</h1>" +
-      '<p class="roster-meta">' + esc(division.name) + " Division &middot; " + esc(mode.name) + " &middot; " + esc(ui.seasonLimitLabel(s.seasonLimit)) + "</p>" +
+      '<p class="roster-meta">' + esc(division.name) + " Division &middot; " + esc(mode.name) + " &middot; " + esc(ui.seasonLimitLabel(s.seasonLimit)) +
+      " &middot; " + sel.getBank(franchise.id).balance + " XP</p>" +
       "</div>" +
       '<div class="hub-btns">' +
       '<button type="button" class="hub-btn" data-action="open-trade" data-id="open-trade">' +
@@ -246,8 +326,46 @@
 
   ui.actions["lineup-view"] = function (id, el) {
     var value = el.getAttribute("data-value");
-    lineupView = value === "position" || value === "rotation" ? value : "role";
+    lineupView = value === "position" || value === "rotation" || value === "development" ? value : "role";
+    if (lineupView === "development") swapFrom = null;
     ui.render();
+  };
+
+  /* ----- Build 16: Development ----- */
+
+  // From a finished game: straight to the Development list on My Team.
+  ui.actions["open-develop"] = function () {
+    lineupView = "development";
+    swapFrom = null;
+    sel.openTeam();
+  };
+  ui.actions["dev-pick"] = function (id, el) {
+    var playerId = el.getAttribute("data-player");
+    devPlayer = devPlayer === playerId ? null : playerId;
+    ui.render();
+  };
+  ui.actions["dev-others"] = function () {
+    devOthersOpen = !devOthersOpen;
+    ui.render();
+  };
+  // One purchase per press. The button carries the value it showed, so a
+  // press on a stale button buys nothing, and a second press landing
+  // within a quarter of a second of a purchase is taken as a double
+  // click and ignored. A purchase is saved at once when the save slot
+  // already holds this playthrough.
+  ui.actions["dev-up"] = function (id, el) {
+    var now = Date.now();
+    if (now - devLastBuy < 250) return;
+    var done = sel.upgradeAttribute(el.getAttribute("data-player"), +el.getAttribute("data-index"), +el.getAttribute("data-value"));
+    if (!done.ok) {
+      if (done.code !== "stale") ui.toast(done.text, true);
+      return ui.render();
+    }
+    devLastBuy = now;
+    var slot = PB.save.peek();
+    if (slot.status === "ok" && slot.summary.playthroughId === sel.get().playthroughId) {
+      if (!PB.save.write().ok) ui.toast("The upgrade was made, but it could not be saved on this device. Use Save to try again.", true);
+    }
   };
 
   // Build 15: one minute more or less for the starter at a position.

@@ -232,6 +232,22 @@
       (timed ? "" : '<p class="sched-key">This game was played before rotations were added: the five starters played throughout, and minutes were not recorded.</p>');
   }
 
+  // Build 16: what this game paid the user's franchise, and for their
+  // latest game the bank and the way into Development.
+  function xpPanel(game, franchiseId) {
+    if (!PB.hasGameMinutes(game) && !sel.getGameXp(game, franchiseId)) return "";
+    var xp = sel.getGameXp(game, franchiseId);
+    var won = (game.home === franchiseId) === (game.homeScore > game.awayScore);
+    var dev = sel.getDevelopment(franchiseId);
+    var latest = dev.game && dev.game.id === game.id;
+    var earned = xp ? "<b>+" + xp + " XP</b> for the " + (won ? "win" : "loss")
+      : "No XP: this game was played before XP was added";
+    if (!latest) return '<div class="xp-panel"><p class="xp-line">' + earned + "</p></div>";
+    return '<div class="xp-panel is-latest"><div><p class="xp-line">' + earned + "</p>" +
+      '<p class="xp-bank">Team bank <b>' + dev.bank.balance + " XP</b> &middot; " + dev.eligible.length + " players can develop</p></div>" +
+      '<button type="button" class="hub-btn" data-action="open-develop" data-id="open-develop"><b>Develop Players</b><small>Optional</small></button></div>';
+  }
+
   function speedButtons() {
     return '<span class="seg" role="group" aria-label="Speed">' + SPEEDS.map(function (x) {
       return '<button type="button" class="seg-btn" data-action="watch-speed" data-id="speed-' + x.id + '" data-speed="' + x.id +
@@ -277,7 +293,7 @@
       } else {
         log = '<p class="sched-key">The play-by-play for this game is not stored on this device. The result is unaffected.</p>';
       }
-      body = periodTable(game, home, away) + '<h2 class="section-label">' + (PB.hasGameMinutes(game) ? "Minutes played" : "Starting fives") + "</h2>" + fives(game, home, away) +
+      body = periodTable(game, home, away) + (mine ? xpPanel(game, s.franchiseId) : "") + '<h2 class="section-label">' + (PB.hasGameMinutes(game) ? "Minutes played" : "Starting fives") + "</h2>" + fives(game, home, away) +
         '<h2 class="section-label">Play-by-play</h2>' + log;
     }
 

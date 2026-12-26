@@ -41,7 +41,7 @@
     var tier = PB.getTier(player.currentTier);
     var potential = PB.getTier(player.potentialTier);
     var selects = typeof opts.pressed === "boolean";
-    var label = player.name + ", " + PB.getPosition(player.position).name + ", overall " + player.currentRating +
+    var label = player.name + ", " + PB.getPosition(player.position).name + ", overall " + PB.formatRating(player.currentRating) +
       ", potential " + player.potentialRating + ", " + player.seasonsLeft + (player.seasonsLeft === 1 ? " season left" : " seasons left") +
       (opts.note ? ", " + opts.note : "") + (selects ? "" : ", view details");
     return '<div class="prow-line' + (opts.side ? " has-side" : "") + '">' +
@@ -52,7 +52,7 @@
       '<span class="prow-pos">' + esc(player.position) + "</span>" +
       '<span class="prow-name"><b>' + esc(player.name) + "</b>" +
       (opts.note ? '<small' + (opts.noteCls ? ' class="' + opts.noteCls + '"' : "") + ">" + esc(opts.note) + "</small>" : "") + "</span>" +
-      '<span class="prow-num tier-' + tier.id + '" title="' + esc(tier.name) + '">' + player.currentRating + "</span>" +
+      '<span class="prow-num tier-' + tier.id + '" title="' + esc(tier.name) + '">' + PB.formatRating(player.currentRating) + "</span>" +
       '<span class="prow-num prow-pot tier-' + potential.id + '" title="' + esc(potential.name) + ' potential">' + player.potentialRating + "</span>" +
       '<span class="prow-num prow-yrs">' + player.seasonsLeft + "</span>" +
       "</button>" + (opts.side || "") + "</div>";

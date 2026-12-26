@@ -2,8 +2,9 @@
 
 An intergalactic basketball franchise simulation that runs entirely in the
 browser. Pick a game mode and one of 30 franchises, draw and cut your
-founding roster, set your depth chart, browse the league, make trades and play the 82-game
-regular season one game at a time, possession by possession.
+founding roster, set your depth chart, browse the league, make trades, play the 82-game
+regular season one game at a time, possession by possession, and develop
+your players with the team XP each game pays.
 
 It is plain HTML, CSS and JavaScript. There is no build step, no server and
 no dependencies.
@@ -52,6 +53,26 @@ same rosters and seeds, and prints scoring, margins, records, minutes and
 how much starters and benches matter. `node tools/sim-balance.js 12` is
 the earlier report for the starters-only engine.
 
+## Team XP and player development
+
+Every franchise has one shared XP bank. A finished game pays the winner
+100 XP and the loser 60. XP buys single attribute points, priced by the
+attribute's value before the purchase (60, 90, 120 or 180 XP), for players
+who played in the franchise's latest game. A player's overall is the exact
+average of their five attributes and can never pass their potential. CPU
+franchises spend their own banks under the same rules after each round.
+The rules and every number are in `js/progression.js` (`PB.XP`).
+
+Banks and the ledger of every purchase are part of the save. A save made
+before XP existed loads unchanged with empty banks; XP starts with the
+next game played and earlier games are never credited.
+
+    node tools/progression-balance.js 6
+
+plays generated leagues' seasons twice from the same starting point, with
+and without XP, and prints the XP economy, player growth and how results
+change.
+
 ## Layout
 
 - `index.html` — the page; loads the scripts in order
@@ -63,8 +84,9 @@ the earlier report for the starters-only engine.
   player's permanent id and name; `faces-preview.html` is a standalone gallery
 - `js/sim.js`, `js/game-logs.js`, `js/game-ui.js` — the possession
   simulation, the stored play-by-play, and the game screens
-- `tools/rotation-balance.js`, `tools/sim-balance.js` — balance reports for
-  the simulation
+- `js/progression.js` — team XP, upgrade prices and the potential ceiling
+- `tools/rotation-balance.js`, `tools/sim-balance.js`,
+  `tools/progression-balance.js` — balance reports
 - `assets/logos/` — division and team logos
 - `tests/` — checks for the generators and rules, run with Node:
 
@@ -77,6 +99,7 @@ the earlier report for the starters-only engine.
       node tests/faces.test.js
       node tests/sim.test.js
       node tests/rotation.test.js
+      node tests/progression.test.js
 
 ## Deployment
 

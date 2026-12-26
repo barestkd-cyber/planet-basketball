@@ -42,7 +42,7 @@
     var tier = PB.getTier(player.currentTier);
     var potential = PB.getTier(player.potentialTier);
     return '<span class="pcard frame-' + tier.id + (draw.kind === "star" ? " is-star" : "") + '">' +
-      '<span class="pcard-top"><span class="pcard-rating">' + player.currentRating + "</span>" +
+      '<span class="pcard-top"><span class="pcard-rating">' + PB.formatRating(player.currentRating) + "</span>" +
       '<span class="pcard-now"><span class="tier-label">Current</span>' +
       '<span class="pcard-tier">' + esc(tier.name) + "</span></span></span>" +
       '<span class="pcard-portrait">' + PB.playerPortrait(player, "card") +
@@ -229,7 +229,7 @@
       '<p class="profile-sub">' + esc(position.name) + " &middot; " + esc(draw.name) + "</p></div></div>" +
       '<div class="profile-ratings">' +
       '<div class="profile-rating profile-ovr"><span class="tier-label">Current overall</span>' +
-      "<b>" + player.currentRating + "</b><span>" + esc(tier.name) + "</span></div>" +
+      "<b>" + PB.formatRating(player.currentRating) + "</b><span>" + esc(tier.name) + "</span></div>" +
       '<div class="profile-rating profile-pot tier-' + potential.id + '"><span class="tier-label">Potential</span>' +
       "<b>" + player.potentialRating + "</b><span>" + esc(potential.name) + "</span></div>" +
       "</div>" +

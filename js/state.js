@@ -22,7 +22,10 @@
  *          one starter and one bench player per position and five
  *          reserves at any positions. Trades may cross positions.
  *
- * Nothing here simulates games, drafts or seasons.
+ * Build 16: every franchise's XP bank and the ledger of attribute upgrades.
+ *          An upgrade is the one thing that changes a player record.
+ *
+ * Nothing here simulates drafts or seasons.
  */
 (function () {
   "use strict";
@@ -92,6 +95,21 @@
       // slot, not to a player, so swaps and trades never invalidate it.
       rotation: blankRotation(),
 
+      // Build 16 — team XP and player development, from the confirmed
+      // roster on:
+      // { startRound, banks: { franchiseId: { earned, spent } },
+      //   upgrades: [[playerId, franchiseId, attributeIndex, valueBefore,
+      //   price, round], ...] }.
+      // A bank's balance is earned - spent. `startRound` is the first
+      // round that pays XP: 1 in a new playthrough, the next unplayed
+      // round in a save from before Build 16. XP for a round is added in
+      // the same step that records its results, so a result and its XP
+      // are saved together or not at all. `upgrades` is the ledger of
+      // every purchase, in order; an entry's place in it is its
+      // transaction number. `round` is the franchise's latest game when
+      // it was bought.
+      progression: null,
+
       // Build 11 — the Trade Block. A team's roster is the 15 ids in its
       // depth chart; a trade moves ids between two depth charts. Player
       // records themselves are never copied, moved or changed.
@@ -128,6 +146,105 @@
     return rotation;
   }
 
+  function lastPlayedRound(schedule) {
+    var last = 0;
+    if (schedule && Array.isArray(schedule.games)) {
+      schedule.games.forEach(function (g) { if (g && g.status === PB.GAME_FINAL && g.round > last) last = g.round; });
+    }
+    return last;
+  }
+
+  function freshProgression(startRound) {
+    var banks = {};
+    PB.FRANCHISES.forEach(function (f) { banks[f.id] = { earned: 0, spent: 0 }; });
+    return { startRound: startRound, banks: banks, upgrades: [] };
+  }
+
+  // How many points each player has bought, by attribute, according to a
+  // saved ledger: { playerId: [n, n, n, n, n] }. Used to read a saved
+  // player's attributes as they were generated.
+  function upgradeCounts(saved) {
+    var counts = {};
+    if (saved && Array.isArray(saved.upgrades)) {
+      saved.upgrades.forEach(function (u) {
+        if (!Array.isArray(u) || typeof u[0] !== "string" || !(u[2] >= 0 && u[2] < PB.ATTRIBUTES_PER_POSITION) || Math.floor(u[2]) !== u[2]) return;
+        (counts[u[0]] = counts[u[0]] || [0, 0, 0, 0, 0])[u[2]]++;
+      });
+    }
+    return counts;
+  }
+
+  function wholeNumber(n) { return typeof n === "number" && Math.floor(n) === n && n >= 0; }
+
+  // The XP a franchise earned from one finished game.
+  function xpFor(game, franchiseId) {
+    return (game.home === franchiseId) === (game.homeScore > game.awayScore) ? PB.XP.WIN : PB.XP.LOSS;
+  }
+
+  // A franchise's side of a finished game as { playerId: seconds }, or
+  // null if the game did not record minutes (before Build 15).
+  function secondsIn(game, franchiseId) {
+    if (!game || !PB.hasGameMinutes(game)) return null;
+    var side = game.home === franchiseId ? game.result.home : game.result.away;
+    var out = {};
+    side.players.forEach(function (entry, i) { out[entry[0]] = side.seconds[i]; });
+    return out;
+  }
+
+  // Saved progression, kept only if every part of it can be accounted
+  // for: each bank's earnings match the results from `startRound` on, and
+  // the ledger replays from the generated attributes to the saved ones
+  // with the right price each time, bought by a franchise that could
+  // afford it for a player who had just played for it. Otherwise null.
+  // `next` is the playthrough being restored, players and schedule in.
+  function restoreProgression(saved, next, counts) {
+    if (!saved || typeof saved !== "object" || !saved.banks || typeof saved.banks !== "object" || !Array.isArray(saved.upgrades)) return null;
+    var last = lastPlayedRound(next.schedule);
+    var start = saved.startRound;
+    if (!wholeNumber(start) || start < 1 || start > last + 1) return null;
+    var gameOf = {}, earnedBy = {}, spent = {};
+    PB.FRANCHISES.forEach(function (f) { gameOf[f.id] = []; earnedBy[f.id] = [0]; spent[f.id] = 0; });
+    next.schedule.games.forEach(function (g) {
+      if (g.status !== PB.GAME_FINAL) return;
+      gameOf[g.home][g.round] = g;
+      gameOf[g.away][g.round] = g;
+    });
+    PB.FRANCHISES.forEach(function (f) {
+      for (var r = 1; r <= last; r++) earnedBy[f.id][r] = earnedBy[f.id][r - 1] + (r >= start ? xpFor(gameOf[f.id][r], f.id) : 0);
+    });
+    var running = {};
+    var round = start;
+    var upgrades = [];
+    var ledgerOk = saved.upgrades.every(function (u) {
+      if (!Array.isArray(u) || u.length !== 6) return false;
+      var player = PB.getPlayer(u[0]);
+      if (!player || !gameOf[u[1]] || !wholeNumber(u[2]) || u[2] >= PB.ATTRIBUTES_PER_POSITION) return false;
+      if (!wholeNumber(u[5]) || u[5] < round || u[5] > last) return false;
+      round = u[5];
+      if (!running[u[0]]) {
+        var bought = counts[u[0]] || [0, 0, 0, 0, 0];
+        running[u[0]] = player.attributes.map(function (v, i) { return v - bought[i]; });
+      }
+      if (u[3] !== running[u[0]][u[2]] || u[4] !== PB.upgradeCost(u[3])) return false;
+      running[u[0]][u[2]]++;
+      spent[u[1]] += u[4];
+      if (spent[u[1]] > earnedBy[u[1]][round]) return false;
+      var seconds = secondsIn(gameOf[u[1]][round], u[1]);
+      if (!seconds || !(seconds[u[0]] > 0)) return false;
+      upgrades.push(u.slice());
+      return true;
+    });
+    if (!ledgerOk) return null;
+    var banks = {};
+    var banksOk = PB.FRANCHISES.every(function (f) {
+      var bank = saved.banks[f.id];
+      if (!bank || bank.earned !== earnedBy[f.id][last] || bank.spent !== spent[f.id]) return false;
+      banks[f.id] = { earned: bank.earned, spent: bank.spent };
+      return true;
+    });
+    return banksOk ? { startRound: start, banks: banks, upgrades: upgrades } : null;
+  }
+
   function newPlaythroughId() {
     return "pt-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e9).toString(36);
   }
@@ -145,10 +262,16 @@
   // The parts of a playthrough that must come back from a save exactly.
   var SAVED_EXACTLY = ["modeId", "seasonLimit", "divisionId", "franchiseId", "confirmed", "foundingPool",
     "revealedDrawIds", "cutPlayerIds", "rosterConfirmed", "depthChart", "league", "usedNames", "schedule",
-    "tradeDecisions", "playthroughId", "rotation"];
+    "tradeDecisions", "playthroughId", "rotation", "progression"];
   // A save from before Build 15 has no minute targets: all automatic.
+  // One from before Build 16 has no XP: empty banks, and XP begins with
+  // the next round played. Games already played are never credited.
   function savedPart(saved, key) {
-    return key === "rotation" && saved[key] === undefined ? blankRotation() : saved[key];
+    if (key === "rotation" && saved[key] === undefined) return blankRotation();
+    if (key === "progression" && saved[key] === undefined) {
+      return saved.rosterConfirmed ? freshProgression(lastPlayedRound(saved.schedule) + 1) : null;
+    }
+    return saved[key];
   }
   var silent = false;
 
@@ -175,6 +298,7 @@
     state.schedule = null;
     state.gameId = null;
     state.rotation = blankRotation();
+    state.progression = null;
     state.tradeFranchiseId = null;
     state.tradeGive = [];
     state.tradeGet = [];
@@ -224,10 +348,9 @@
       if (f.id === next.franchiseId) return true;
       var chart = copyChart(saved.league && saved.league[f.id] && saved.league[f.id].depthChart);
       if (!chart) return false;
-      // CPU franchises always line up strongest first.
-      PB.POSITIONS.forEach(function (position) {
-        chart[position.id] = chart[position.id].map(PB.getPlayer).sort(PB.compareStrength).map(function (p) { return p.id; });
-      });
+      // Kept in the saved order. A CPU franchise lines up strongest
+      // first when it is generated and when a trade brings a player in;
+      // development (Build 16) does not reshuffle it.
       cpu[f.id] = chart;
       return true;
     });
@@ -289,11 +412,30 @@
   // True if `pool` is a complete, well-formed founding pool. `idAt(i)`
   // (optional) gives the id expected of candidate i; by default the slot's
   // own id, which is the user's team.
-  function isValidPool(pool, idAt) {
+  // The attributes a saved player was generated with: what they have now
+  // less the points the ledger says were bought.
+  function baseAttributes(p, counts) {
+    var bought = (counts && counts[p.id]) || [0, 0, 0, 0, 0];
+    return p.attributes.map(function (v, i) { return v - bought[i]; });
+  }
+
+  // Build 16: a player's attributes may have grown. As generated they
+  // must still obey every generation rule; as they stand they must be
+  // whole numbers up to the limit, average exactly the stored overall,
+  // sit in the stored tier, and not pass the player's potential.
+  function isValidPool(pool, idAt, counts) {
     var slots = [];
     PB.FOUNDING_DRAWS.forEach(function (d) { slots = slots.concat(d.slots); });
     return Array.isArray(pool) && pool.length === slots.length && pool.every(function (p, i) {
-      var current = p && PB.tierForRating(p.currentRating);
+      if (!p || !Array.isArray(p.attributes) || p.attributes.length !== PB.ATTRIBUTES_PER_POSITION) return false;
+      var base = baseAttributes(p, counts);
+      var baseRating = PB.overallFromAttributes(base);
+      var grown = PB.tierForOverall(p.currentRating);
+      var grownOk = p.currentRating === PB.overallFromAttributes(p.attributes) && grown && grown.id === p.currentTier &&
+        p.attributes.every(function (v) { return v <= PB.ATTRIBUTE_MAX; }) &&
+        PB.attributeSum(p) <= PB.ATTRIBUTES_PER_POSITION * p.potentialRating;
+      if (!grownOk) return false;
+      var current = PB.tierForRating(baseRating);
       var potential = p && PB.tierForRating(p.potentialRating);
       var isStar = PB.getDrawOfPlayer(slots[i].id).kind === "star";
       // Ordinary players sit at their slot's position; a Star Card's
@@ -301,8 +443,8 @@
       var positionOk = p && (isStar ? !!PB.getPosition(p.position) : p.position === slots[i].position);
       var starOk = p && (!isStar || p.potentialRating >= PB.STAR_POTENTIAL_MIN);
       return p && p.id === (idAt ? idAt(i) : slots[i].id) && current && potential && positionOk && starOk &&
-        current.id === p.currentTier && p.potentialRating >= PB.minimumPotential(p.currentRating) &&
-        PB.attributesMatchOverall(p.attributes, p.currentRating) &&
+        p.potentialRating >= PB.minimumPotential(baseRating) &&
+        PB.attributesMatchOverall(base, baseRating) &&
         typeof p.seasonsLeft === "number" && Math.floor(p.seasonsLeft) === p.seasonsLeft &&
         p.seasonsLeft >= PB.SEASONS_MIN && p.seasonsLeft <= PB.SEASONS_MAX;
     });
@@ -351,16 +493,20 @@
   // complete and well formed; otherwise returns null. Each franchise's cut
   // and depth chart are re-derived from its records, since CPU teams have
   // no manual changes to keep.
-  function restoreLeague(saved, userFranchiseId) {
+  function restoreLeague(saved, userFranchiseId, counts) {
     if (!saved || typeof saved !== "object") return null;
     var league = {};
     var drawIds = slotDrawIds();
     var ok = PB.FRANCHISES.every(function (franchise) {
       if (franchise.id === userFranchiseId) return !saved[franchise.id];
       var entry = saved[franchise.id];
-      if (!entry || !isValidPool(entry.players, function (i) { return PB.leaguePlayerId(franchise.id, i); })) return false;
+      if (!entry || !isValidPool(entry.players, function (i) { return PB.leaguePlayerId(franchise.id, i); }, counts)) return false;
       var players = entry.players.map(function (was, i) { return copyRecord(was, drawIds[i]); });
-      var roster = PB.buildCpuRoster(players);
+      // The cut was made on the players as generated, before any growth.
+      var roster = PB.buildCpuRoster(players.map(function (p) {
+        return { id: p.id, position: p.position, currentRating: PB.overallFromAttributes(baseAttributes(p, counts)),
+          potentialRating: p.potentialRating, seasonsLeft: p.seasonsLeft };
+      }));
       league[franchise.id] = { players: players, cutPlayerIds: roster.cutPlayerIds, depthChart: roster.depthChart };
       return true;
     });
@@ -475,6 +621,77 @@
     return ok && seen.length === playerIds.length;
   }
 
+  // A franchise's most recent finished game, or null.
+  function latestGame(franchiseId) {
+    var round = lastPlayedRound(state.schedule);
+    if (!round) return null;
+    return state.schedule.games.find(function (g) {
+      return g.round === round && (g.home === franchiseId || g.away === franchiseId);
+    }) || null;
+  }
+
+  function chartOf(franchiseId) {
+    return franchiseId === state.franchiseId ? state.depthChart
+      : state.league && state.league[franchiseId] && state.league[franchiseId].depthChart;
+  }
+
+  // True if the player is on the franchise's roster now and played for
+  // it, for more than no time, in its most recent finished game. Their
+  // current role does not come into it.
+  function isEligible(franchiseId, playerId, seconds) {
+    var chart = chartOf(franchiseId);
+    if (!chart || PB.chartIds(chart).indexOf(playerId) === -1) return false;
+    if (seconds === undefined) seconds = secondsIn(latestGame(franchiseId), franchiseId);
+    return !!seconds && seconds[playerId] > 0;
+  }
+
+  // The one transaction behind every purchase, the user's and the CPU's.
+  // Reads the state as it is now, checks every rule, and only then takes
+  // the price and raises the attribute, in one step with nothing in
+  // between that can fail. Returns { ok: true, price, value } or
+  // { ok: false, code, text }.
+  function commitUpgrade(franchiseId, playerId, index, expected, seconds) {
+    var bank = state.progression && state.progression.banks[franchiseId];
+    var player = PB.getPlayer(playerId);
+    if (!bank || !player) return { ok: false, code: "player", text: "No such player" };
+    var blocked = PB.checkUpgrade(player, index, bank.earned - bank.spent, isEligible(franchiseId, playerId, seconds));
+    if (blocked) return { ok: false, code: blocked.code, text: blocked.text };
+    var before = player.attributes[index];
+    if (expected !== undefined && expected !== before) return { ok: false, code: "stale", text: "Already changed" };
+    var price = PB.upgradeCost(before);
+    bank.spent += price;
+    state.progression.upgrades.push([playerId, franchiseId, index, before, price, lastPlayedRound(state.schedule)]);
+    PB.applyUpgrade(player, index);
+    return { ok: true, price: price, value: before + 1 };
+  }
+
+  // Identifies an offer so it is not rolled twice. Build 16: an offer is
+  // judged on the players' ratings, so once any player in it, or on the
+  // CPU roster it is judged against, has developed since, it counts as a
+  // new offer. With no development the key is the one earlier builds
+  // stored.
+  function offerKey(partnerId, partnerChart, give, get) {
+    var key = PB.tradeKey(state.franchiseId, partnerId, partnerChart, give, get);
+    var involved = {};
+    give.concat(PB.chartIds(partnerChart)).forEach(function (id) { involved[id] = true; });
+    var grown = 0;
+    if (state.progression) state.progression.upgrades.forEach(function (u) { if (involved[u[0]]) grown++; });
+    return grown ? key + "|+" + grown : key;
+  }
+
+  // A CPU franchise spends its bank after a round. Its choices come from
+  // a generator seeded by the playthrough, round and franchise, and the
+  // outcome is saved with the round, so it is made once.
+  function developCpu(franchiseId, round) {
+    var seconds = secondsIn(latestGame(franchiseId), franchiseId);
+    if (!seconds) return 0;
+    var players = PB.chartIds(chartOf(franchiseId)).filter(function (id) { return seconds[id] > 0; }).map(PB.getPlayer);
+    var bank = state.progression.banks[franchiseId];
+    return PB.cpuDevelop(players, function () { return bank.earned - bank.spent; }, function (player, index) {
+      return commitUpgrade(franchiseId, player.id, index, undefined, seconds).ok;
+    }, PB.progressionRng(PB.gameSeed(state.playthroughId, "develop:" + round + ":" + franchiseId)));
+  }
+
   PB.selection = {
     get: function () { return state; },
 
@@ -498,7 +715,8 @@
         next.confirmed = !!(saved.confirmed && next.modeId && next.franchiseId);
         if (typeof saved.playthroughId === "string" && saved.playthroughId) next.playthroughId = saved.playthroughId;
 
-        if (next.modeId && next.franchiseId && isValidPool(saved.foundingPool)) {
+        var counts = upgradeCounts(saved.progression);
+        if (next.modeId && next.franchiseId && isValidPool(saved.foundingPool, null, counts)) {
           // Carry the generated records over untouched: restoring never rerolls.
           var drawIds = slotDrawIds();
           next.foundingPool = saved.foundingPool.map(function (was, i) { return copyRecord(was, drawIds[i]); });
@@ -518,7 +736,7 @@
           });
           // The league is restored as it was. Only a missing or damaged
           // one is generated again.
-          next.league = restoreLeague(saved.league, next.franchiseId);
+          next.league = restoreLeague(saved.league, next.franchiseId, counts);
           var leagueWasLost = !next.league;
           // Build 11: rosters are restored as saved, trades and all, when
           // they still add up across the whole league.
@@ -557,6 +775,10 @@
           // its schedule made once here.
           next.schedule = restoreSchedule(saved.schedule) || PB.generateSchedule(1);
           next.rotation = restoreRotation(saved.rotation);
+          // Build 16: XP and the upgrade ledger come back only if they
+          // add up. A save from before Build 16 starts with empty banks.
+          next.progression = (leagueWasLost ? null : restoreProgression(saved.progression, next, counts)) ||
+            freshProgression(lastPlayedRound(next.schedule) + 1);
           var viewing = saved.viewFranchiseId !== next.franchiseId && PB.getFranchise(saved.viewFranchiseId);
           if ((saved.screen === "franchise" || saved.screen === "schedule") && viewing) {
             next.viewFranchiseId = saved.viewFranchiseId;
@@ -761,6 +983,7 @@
       // Build 10: with all 30 rosters in place, the season's schedule is
       // made here, once. It is never remade by navigation or rendering.
       state.schedule = PB.generateSchedule(1);
+      state.progression = freshProgression(1);
       state.rosterConfirmed = true;
       state.screen = "team";
       emit();
@@ -1007,6 +1230,18 @@
           away: { players: p.setup.away.players, minutes: p.setup.away.minutes, seconds: p.out.seconds.away } };
         logs[p.game.id] = p.out.log;
       });
+      // Build 16: each game's XP is credited in this same step, once, and
+      // then every CPU franchise spends what it has on the players who
+      // just played for it. The user's bank is left for the user.
+      if (round >= state.progression.startRound) {
+        games.forEach(function (g) {
+          state.progression.banks[g.home].earned += xpFor(g, g.home);
+          state.progression.banks[g.away].earned += xpFor(g, g.away);
+        });
+      }
+      PB.FRANCHISES.forEach(function (f) {
+        if (f.id !== state.franchiseId) developCpu(f.id, round);
+      });
       if (onLogs) onLogs(round, logs);
       var mine = games.find(function (g) { return g.home === state.franchiseId || g.away === state.franchiseId; });
       state.tradeResult = null;
@@ -1015,6 +1250,84 @@
       state.screen = "game";
       emit();
       return { round: round, gameId: mine.id };
+    },
+
+    /* ----- Build 16: team XP and player development ----- */
+
+    // A franchise's XP: { earned, spent, balance }.
+    getBank: function (franchiseId) {
+      var bank = state.progression && state.progression.banks[franchiseId];
+      return bank ? { earned: bank.earned, spent: bank.spent, balance: bank.earned - bank.spent } : { earned: 0, spent: 0, balance: 0 };
+    },
+
+    // The XP a finished game paid a franchise; 0 for a game played before
+    // XP began in this save.
+    getGameXp: function (game, franchiseId) {
+      if (!game || game.status !== PB.GAME_FINAL || !state.progression || game.round < state.progression.startRound) return 0;
+      return game.home === franchiseId || game.away === franchiseId ? xpFor(game, franchiseId) : 0;
+    },
+
+    // Everything the Development list shows for a franchise:
+    //   { bank, startRound, game, xp, known,
+    //     eligible: [{ player, role, seconds, left }],
+    //     others:   [{ player, role, reason }] }
+    // `game` is its latest finished game (or null), `xp` what that game
+    // paid, `known` whether that game recorded who played. `left` is how
+    // many more points the player can gain before reaching potential.
+    getDevelopment: function (franchiseId) {
+      var game = latestGame(franchiseId);
+      var seconds = secondsIn(game, franchiseId);
+      var elsewhere = {};
+      if (game && !PB.hasGameMinutes(game)) seconds = null;
+      if (game) {
+        state.schedule.games.forEach(function (g) {
+          if (g.round !== game.round || g === game || !PB.hasGameMinutes(g)) return;
+          [g.result.home, g.result.away].forEach(function (side) {
+            side.players.forEach(function (entry) { elsewhere[entry[0]] = true; });
+          });
+        });
+      }
+      var out = { bank: PB.selection.getBank(franchiseId), startRound: state.progression ? state.progression.startRound : 1,
+        game: game, xp: PB.selection.getGameXp(game, franchiseId), known: !!seconds, eligible: [], others: [] };
+      PB.selection.getFranchiseChart(franchiseId).forEach(function (row) {
+        row.slots.forEach(function (entry) {
+          var p = entry.player;
+          if (seconds && seconds[p.id] > 0) {
+            out.eligible.push({ player: p, role: entry.role, seconds: seconds[p.id], left: PB.upgradesLeft(p) });
+          } else {
+            out.others.push({ player: p, role: entry.role,
+              reason: !game ? "No game played yet" : !seconds ? "Minutes were not recorded for the last game"
+                : elsewhere[p.id] ? "Joined after the last game" : "Did not play in the last game" });
+          }
+        });
+      });
+      return out;
+    },
+
+    // A player's five attributes as upgrade choices for the franchise
+    // they are on: [{ index, name, value, price, blocked }]. `price` is
+    // null at the highest value; `blocked` is null when the purchase can
+    // be made now, otherwise { code, text }.
+    getUpgradeOptions: function (franchiseId, playerId) {
+      var player = PB.getPlayer(playerId);
+      if (!player) return [];
+      var eligible = isEligible(franchiseId, playerId);
+      var balance = PB.selection.getBank(franchiseId).balance;
+      return PB.getPosition(player.position).attributes.map(function (name, index) {
+        return { index: index, name: name, value: player.attributes[index], price: PB.upgradeCost(player.attributes[index]),
+          blocked: PB.checkUpgrade(player, index, balance, eligible) };
+      });
+    },
+
+    // The user buys +1 on one attribute of one of their players.
+    // `expected` (optional) is the value the button showed; if the
+    // attribute has moved on since, nothing is bought. Returns
+    // { ok: true, price, value } or { ok: false, code, text }.
+    upgradeAttribute: function (playerId, index, expected) {
+      if (!state.rosterConfirmed) return { ok: false, code: "player", text: "No roster yet" };
+      var done = commitUpgrade(state.franchiseId, playerId, index, expected);
+      if (done.ok) emit();
+      return done;
     },
 
     // Opens a finished game from a schedule.
@@ -1078,7 +1391,7 @@
       var check = PB.checkTrade(state.depthChart, partner.depthChart, state.tradeGive, state.tradeGet, PB.getPlayer,
         "The " + PB.getFranchise(state.tradeFranchiseId).name);
       if (!check.valid) return { check: check, outlook: null, previous: null };
-      var key = PB.tradeKey(state.franchiseId, state.tradeFranchiseId, partner.depthChart, state.tradeGive, state.tradeGet);
+      var key = offerKey(state.tradeFranchiseId, partner.depthChart, state.tradeGive, state.tradeGet);
       return {
         check: check,
         outlook: PB.evaluateTrade(partner.depthChart, state.tradeGive, state.tradeGet, PB.getPlayer).outlook,
@@ -1100,7 +1413,7 @@
       var get = state.tradeGet.slice();
       if (!PB.checkTrade(state.depthChart, partner.depthChart, give, get, PB.getPlayer).valid) return null;
 
-      var key = PB.tradeKey(state.franchiseId, partnerId, partner.depthChart, give, get);
+      var key = offerKey(partnerId, partner.depthChart, give, get);
       var decision = state.tradeDecisions[key];
       if (!decision) {
         var value = PB.evaluateTrade(partner.depthChart, give, get, PB.getPlayer);

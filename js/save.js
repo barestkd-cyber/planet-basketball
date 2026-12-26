@@ -27,8 +27,11 @@
   // Schema 4 (Build 15) adds the user's minute targets, and results that
   // hold ten-player rotations and seconds played. Older saves have
   // neither; their games keep the results they have.
-  var SCHEMA = 4;
-  var READABLE = [1, 2, 3, 4];
+  // Schema 5 (Build 16) adds team XP banks and the ledger of attribute
+  // upgrades. Older saves have neither: their banks start empty and XP
+  // begins with the next game played.
+  var SCHEMA = 5;
+  var READABLE = [1, 2, 3, 4, 5];
 
   // What the game is doing, in words, from the screen it is on.
   function phaseOf(state) {
