@@ -31,7 +31,7 @@
   function blank() {
     return {
       // home | divisions | teams | summary | draw | cuts | team | league |
-      // franchise | schedule | trade
+      // franchise | schedule | trade | game
       screen: "home",
 
       // Build 1
@@ -77,7 +77,20 @@
       // { season: 1, layout: [6 divisions of 5 franchise ids],
       //   games: [1,230 x { id, season, round, home, away, status,
       //   homeScore, awayScore }] }. Every team's schedule is read from it.
+      // Build 14 — a played game has status "final", its scores, and
+      // result: { periods, pace, seed, version, home, away } (see sim.js).
+      // Games are played a whole round at a time, in round order.
+      // Build 15 — a played game's result also holds the two ten-player
+      // rotations, their minute targets and the seconds each played.
       schedule: null,
+      gameId: null,           // the finished game open on the game screen
+
+      // Build 15 — the user's regulation minute target for the starter at
+      // each position: { PG: minutes or null, ... }. null means automatic
+      // (PB.autoStarterMinutes, from whoever holds the two slots now). The
+      // bench player gets the rest of the 48. A target belongs to the
+      // slot, not to a player, so swaps and trades never invalidate it.
+      rotation: blankRotation(),
 
       // Build 11 — the Trade Block. A team's roster is the 15 ids in its
       // depth chart; a trade moves ids between two depth charts. Player
@@ -100,6 +113,21 @@
     };
   }
 
+  function blankRotation() {
+    var rotation = {};
+    PB.POSITIONS.forEach(function (position) { rotation[position.id] = null; });
+    return rotation;
+  }
+
+  // Saved minute targets, keeping only whole minutes inside the limits.
+  function restoreRotation(saved) {
+    var rotation = blankRotation();
+    if (saved && typeof saved === "object") {
+      PB.POSITIONS.forEach(function (position) { rotation[position.id] = PB.validStarterMinutes(saved[position.id]); });
+    }
+    return rotation;
+  }
+
   function newPlaythroughId() {
     return "pt-" + Date.now().toString(36) + "-" + Math.floor(Math.random() * 1e9).toString(36);
   }
@@ -117,7 +145,11 @@
   // The parts of a playthrough that must come back from a save exactly.
   var SAVED_EXACTLY = ["modeId", "seasonLimit", "divisionId", "franchiseId", "confirmed", "foundingPool",
     "revealedDrawIds", "cutPlayerIds", "rosterConfirmed", "depthChart", "league", "usedNames", "schedule",
-    "tradeDecisions", "playthroughId"];
+    "tradeDecisions", "playthroughId", "rotation"];
+  // A save from before Build 15 has no minute targets: all automatic.
+  function savedPart(saved, key) {
+    return key === "rotation" && saved[key] === undefined ? blankRotation() : saved[key];
+  }
   var silent = false;
 
   var state = blank();
@@ -141,6 +173,8 @@
     state.viewFranchiseId = null;
     state.usedNames = [];
     state.schedule = null;
+    state.gameId = null;
+    state.rotation = blankRotation();
     state.tradeFranchiseId = null;
     state.tradeGive = [];
     state.tradeGet = [];
@@ -201,8 +235,11 @@
   }
 
   // Carries a saved schedule over untouched if it is whole and obeys every
-  // scheduling rule; otherwise returns null. No game has been played in
-  // any build so far, so every restored game is unplayed.
+  // scheduling rule; otherwise returns null. Build 14: results come back
+  // exactly as saved. Games are played a round at a time and in order, so
+  // the played games must be every game of rounds 1 to some round, each
+  // with a whole, self-consistent result, and every later game unplayed.
+  // A save from before games could be played has no results at all.
   function restoreSchedule(saved) {
     if (!saved || typeof saved !== "object" || saved.season !== 1) return null;
     var layout = saved.layout;
@@ -216,12 +253,21 @@
       });
     });
     if (!layoutOk || PB.checkSchedule(saved).length) return null;
+    var lastPlayed = 0;
+    saved.games.forEach(function (g) { if (g.status === PB.GAME_FINAL) lastPlayed = Math.max(lastPlayed, g.round); });
+    var resultsOk = saved.games.every(function (g) {
+      if (g.round <= lastPlayed) return PB.isGameResult(g);
+      return g.status === PB.GAME_UNPLAYED && g.homeScore === null && g.awayScore === null && g.result === undefined;
+    });
+    if (!resultsOk) return null;
     return {
       season: saved.season,
       layout: layout.map(function (ids) { return ids.slice(); }),
       games: saved.games.map(function (g) {
-        return { id: g.id, season: g.season, round: g.round, home: g.home, away: g.away,
-          status: PB.GAME_UNPLAYED, homeScore: null, awayScore: null };
+        var game = { id: g.id, season: g.season, round: g.round, home: g.home, away: g.away,
+          status: g.status, homeScore: g.homeScore, awayScore: g.awayScore };
+        if (g.status === PB.GAME_FINAL) game.result = JSON.parse(JSON.stringify(g.result));
+        return game;
       })
     };
   }
@@ -510,6 +556,7 @@
           // saved before schedules existed, or with a damaged one, gets
           // its schedule made once here.
           next.schedule = restoreSchedule(saved.schedule) || PB.generateSchedule(1);
+          next.rotation = restoreRotation(saved.rotation);
           var viewing = saved.viewFranchiseId !== next.franchiseId && PB.getFranchise(saved.viewFranchiseId);
           if ((saved.screen === "franchise" || saved.screen === "schedule") && viewing) {
             next.viewFranchiseId = saved.viewFranchiseId;
@@ -550,7 +597,7 @@
       try {
         PB.selection.restore(saved);
         ok = !!state.foundingPool && SAVED_EXACTLY.every(function (key) {
-          return canonical(state[key]) === canonical(saved[key]);
+          return canonical(state[key]) === canonical(savedPart(saved, key));
         });
       } catch (e) {
         ok = false;
@@ -569,7 +616,7 @@
     // do not count as progress.
     sameProgressAs: function (other) {
       return !!other && SAVED_EXACTLY.every(function (key) {
-        return canonical(state[key]) === canonical(other[key]);
+        return canonical(state[key]) === canonical(savedPart(other, key));
       });
     },
 
@@ -853,6 +900,132 @@
       return state.schedule ? PB.gamesFor(state.schedule, franchiseId) : [];
     },
 
+    /* ----- Build 14: playing games ----- */
+
+    // The next round to be played (1 to 82), or null once the regular
+    // season is complete.
+    getNextRound: function () {
+      if (!state.schedule) return null;
+      var games = state.schedule.games;
+      for (var i = 0; i < games.length; i++) if (games[i].status !== PB.GAME_FINAL) return games[i].round;
+      return null;
+    },
+
+    // A franchise's next unplayed game, or null.
+    getNextGame: function (franchiseId) {
+      var round = PB.selection.getNextRound();
+      if (round === null) return null;
+      return state.schedule.games.find(function (g) {
+        return g.round === round && (g.home === franchiseId || g.away === franchiseId);
+      }) || null;
+    },
+
+    getGame: function (gameId) {
+      return state.schedule ? state.schedule.games.find(function (g) { return g.id === gameId; }) || null : null;
+    },
+
+    // A franchise's wins and losses so far.
+    getRecord: function (franchiseId) {
+      var record = { wins: 0, losses: 0 };
+      PB.selection.getGames(franchiseId).forEach(function (g) {
+        if (g.status !== PB.GAME_FINAL) return;
+        var won = (g.home === franchiseId) === (g.homeScore > g.awayScore);
+        if (won) record.wins++; else record.losses++;
+      });
+      return record;
+    },
+
+    /* ----- Build 15: rotation and minutes ----- */
+
+    // A franchise's ten-player rotation for display, one entry per
+    // position: { position, starter, bench, starterMinutes, benchMinutes,
+    // autoMinutes, isAuto }. The user's targets are their own where set;
+    // every other franchise's are always automatic.
+    getRotation: function (franchiseId) {
+      var mine = franchiseId === state.franchiseId;
+      return PB.selection.getFranchiseChart(franchiseId).map(function (row) {
+        var starter = row.slots[0].player, bench = row.slots[1].player;
+        var auto = PB.autoStarterMinutes(starter.currentRating, bench.currentRating);
+        var set = mine ? PB.validStarterMinutes(state.rotation[row.position.id]) : null;
+        var minutes = set === null ? auto : set;
+        return { position: row.position, starter: starter, bench: bench, starterMinutes: minutes,
+          benchMinutes: PB.SIM.QUARTER_MINUTES * PB.SIM.QUARTERS - minutes, autoMinutes: auto, isAuto: set === null };
+      });
+    },
+
+    // Sets the user's starter target at one position; the bench player
+    // gets the rest. Held to the allowed range. Returns the target set,
+    // or null if nothing changed.
+    setStarterMinutes: function (positionId, minutes) {
+      if (!state.rosterConfirmed || !PB.getPosition(positionId) || typeof minutes !== "number" || isNaN(minutes)) return null;
+      var target = Math.max(PB.SIM.MINUTES_MIN, Math.min(PB.SIM.MINUTES_MAX, Math.round(minutes)));
+      if (state.rotation[positionId] === target) return null;
+      state.rotation[positionId] = target;
+      emit();
+      return target;
+    },
+
+    // Back to automatic minutes at every position.
+    resetRotation: function () {
+      if (!state.rosterConfirmed) return;
+      state.rotation = blankRotation();
+      emit();
+    },
+
+    // True if any position has a target the user set.
+    hasManualMinutes: function () {
+      return PB.POSITIONS.some(function (position) { return state.rotation[position.id] !== null; });
+    },
+
+    // Plays the next round: the user's game and the other 14, each once,
+    // with every team's ten-player rotation and minute targets as they
+    // are right now: the user's own targets, automatic ones for every
+    // other franchise. Results go
+    // on the shared fixtures. `onLogs(round, { gameId: log })` (optional)
+    // receives the event logs before any screen is redrawn. Opens the
+    // user's game. Returns { round, gameId } or null if nothing was played.
+    playNextRound: function (onLogs) {
+      var round = PB.selection.getNextRound();
+      if (!state.rosterConfirmed || round === null) return null;
+      function rosterOf(franchiseId) {
+        var mine = franchiseId === state.franchiseId;
+        return PB.simRoster(mine ? state.depthChart : state.league[franchiseId].depthChart, PB.getPlayer, mine ? state.rotation : null);
+      }
+      var games = state.schedule.games.filter(function (g) { return g.round === round; });
+      // Work everything out first, so a round is stored whole or not at all.
+      var played = games.map(function (g) {
+        var setup = { seed: PB.gameSeed(state.playthroughId, g.id), home: rosterOf(g.home), away: rosterOf(g.away) };
+        return { game: g, setup: setup, out: PB.simulateGame(setup) };
+      });
+      var logs = {};
+      played.forEach(function (p) {
+        p.game.status = PB.GAME_FINAL;
+        p.game.homeScore = p.out.homeScore;
+        p.game.awayScore = p.out.awayScore;
+        p.game.result = { periods: p.out.periods, pace: p.out.pace, seed: p.setup.seed, version: p.out.version,
+          home: { players: p.setup.home.players, minutes: p.setup.home.minutes, seconds: p.out.seconds.home },
+          away: { players: p.setup.away.players, minutes: p.setup.away.minutes, seconds: p.out.seconds.away } };
+        logs[p.game.id] = p.out.log;
+      });
+      if (onLogs) onLogs(round, logs);
+      var mine = games.find(function (g) { return g.home === state.franchiseId || g.away === state.franchiseId; });
+      state.tradeResult = null;
+      state.viewFranchiseId = null;
+      state.gameId = mine.id;
+      state.screen = "game";
+      emit();
+      return { round: round, gameId: mine.id };
+    },
+
+    // Opens a finished game from a schedule.
+    openGame: function (gameId) {
+      var game = PB.selection.getGame(gameId);
+      if (!game || game.status !== PB.GAME_FINAL) return;
+      state.gameId = game.id;
+      state.screen = "game";
+      emit();
+    },
+
     /* ----- Build 11: Trade Block ----- */
 
     // Opens the Trade Block: on the list of franchises, or straight onto
@@ -969,6 +1142,9 @@
         } else {
           state.screen = "team";
         }
+      } else if (state.screen === "game") {
+        state.gameId = null;
+        state.screen = "schedule";
       } else if (state.screen === "schedule") {
         state.screen = state.viewFranchiseId ? "franchise" : "team";
       } else if (state.screen === "franchise") {

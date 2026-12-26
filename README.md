@@ -2,8 +2,8 @@
 
 An intergalactic basketball franchise simulation that runs entirely in the
 browser. Pick a game mode and one of 30 franchises, draw and cut your
-founding roster, set your depth chart, browse the league, read the 82-game
-schedule and make trades.
+founding roster, set your depth chart, browse the league, make trades and play the 82-game
+regular season one game at a time, possession by possession.
 
 It is plain HTML, CSS and JavaScript. There is no build step, no server and
 no dependencies.
@@ -22,6 +22,36 @@ Save Game keeps one save in the browser's localStorage, on the device and
 browser where it was made. It is not synced anywhere, and clearing the
 site's data removes it. No save data is part of this repository.
 
+Each round of games is saved as soon as it is played, so a refresh cannot
+lose a result or replay a game. Results, scoring by period, the rotations
+that played, their minute targets and the seconds each player played are
+part of the save, as are your own minute targets. The play-by-play of each game is kept
+separately in the browser's IndexedDB; if that is missing, it is rebuilt
+from the seed and lineups stored with the result.
+
+## Game simulation
+
+`js/sim.js` plays a game as a sequence of possessions: ball handler,
+turnover, shooter, shot type, shooting foul, make or miss, assist, rebound.
+Each team plays its ten-player rotation, the starter and the bench player
+at each position. A simulated clock runs with the possessions, each
+position substitutes on a plan built from its minute target (12 to 36 for
+the starter, the rest of the 48 for the bench player), and players lose
+skill while tired and recover on the bench. Reserves do not play.
+
+Every number the simulation uses is in `PB.SIM` at the top of that file.
+They are initial tuning defaults, not final balance.
+
+Games played before rotations existed keep their results; the earlier
+starters-only engine is still in `js/sim.js` so they can be replayed exactly.
+
+    node tools/rotation-balance.js 20
+
+plays whole 82-game seasons with generated leagues under both engines,
+same rosters and seeds, and prints scoring, margins, records, minutes and
+how much starters and benches matter. `node tools/sim-balance.js 12` is
+the earlier report for the starters-only engine.
+
 ## Layout
 
 - `index.html` — the page; loads the scripts in order
@@ -31,6 +61,10 @@ site's data removes it. No save data is part of this repository.
 - `js/name-bank.js` — the player name bank (5,000 first names, 2,000 surnames)
 - `js/faces.js`, `js/portraits.js` — player portraits, drawn by code from each
   player's permanent id and name; `faces-preview.html` is a standalone gallery
+- `js/sim.js`, `js/game-logs.js`, `js/game-ui.js` — the possession
+  simulation, the stored play-by-play, and the game screens
+- `tools/rotation-balance.js`, `tools/sim-balance.js` — balance reports for
+  the simulation
 - `assets/logos/` — division and team logos
 - `tests/` — checks for the generators and rules, run with Node:
 
@@ -41,6 +75,8 @@ site's data removes it. No save data is part of this repository.
       node tests/trade.test.js
       node tests/team-rating.test.js
       node tests/faces.test.js
+      node tests/sim.test.js
+      node tests/rotation.test.js
 
 ## Deployment
 

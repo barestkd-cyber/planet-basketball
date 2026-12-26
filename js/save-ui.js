@@ -63,6 +63,8 @@
     el.querySelector(".dialog-no").focus({ preventScroll: true });
   }
 
+  ui.ask = ask;
+
   function savedWhen(iso) {
     var when = iso ? new Date(iso) : null;
     if (!when || isNaN(when.getTime())) return "";

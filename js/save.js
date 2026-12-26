@@ -22,12 +22,23 @@
   // Schema 2 (V0.12.1) allows two to seven players at a position. A
   // schema 1 save, with three at every position, is a valid schema 2 save
   // as it stands, so it is read without being changed.
-  var SCHEMA = 2;
-  var READABLE = [1, 2];
+  // Schema 3 (Build 14) adds game results to the schedule. Saves from
+  // schemas 1 and 2 have none and are read without being changed.
+  // Schema 4 (Build 15) adds the user's minute targets, and results that
+  // hold ten-player rotations and seconds played. Older saves have
+  // neither; their games keep the results they have.
+  var SCHEMA = 4;
+  var READABLE = [1, 2, 3, 4];
 
   // What the game is doing, in words, from the screen it is on.
   function phaseOf(state) {
-    if (state.rosterConfirmed) return "Preseason";
+    if (state.rosterConfirmed) {
+      var games = state.schedule && Array.isArray(state.schedule.games) ? state.schedule.games : [];
+      var played = 0;
+      games.forEach(function (g) { if (g && g.status === "final" && g.round > played) played = g.round; });
+      if (!played) return "Preseason";
+      return played >= PB.GAMES_PER_SEASON ? "Regular season complete" : "Regular season, " + played + " of " + PB.GAMES_PER_SEASON + " games played";
+    }
     if (state.screen === "cuts") return "Roster cuts";
     return "Founding draw";
   }
@@ -101,6 +112,7 @@
       if (!store) return { ok: false, reason: "blocked" };
       var copy = JSON.parse(JSON.stringify(state));
       copy.tradeResult = null;  // a passing notice, not progress
+      if (copy.screen === "game") { copy.screen = "schedule"; copy.gameId = null; }
       var text = JSON.stringify({ app: "planet-basketball", schema: SCHEMA, savedAt: new Date().toISOString(), state: copy });
       var earlier = null;
       try {
